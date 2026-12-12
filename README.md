@@ -11,7 +11,7 @@ Windows 10 / 11 x64 · 单文件 EXE · MIT
 
 作者 / Maintainer：[@mingjiang-ailab](https://github.com/mingjiang-ailab)
 
-> 本项目修改自 [liuxiaogang-com/desktop-icon-billiards](https://github.com/liuxiaogang-com/desktop-icon-billiards)（MIT，原作者 LXG）。本仓库在其 v0.2.4 基础上增加了全套击球音效与新的程序图标，当前版本 0.2.9。
+> 本项目修改自 [liuxiaogang-com/desktop-icon-billiards](https://github.com/liuxiaogang-com/desktop-icon-billiards)（MIT，原作者 LXG）。本仓库在其 v0.2.4 基础上增加了全套击球音效与新的程序图标，当前版本 0.2.10。
 
 ![实机画面](game/docs/images/desktop-gameplay.jpg)
 
@@ -26,7 +26,7 @@ Windows 10 / 11 x64 · 单文件 EXE · MIT
 用现成的 exe：
 
 ```powershell
-pwsh -File scripts/install.ps1 -ExePath .\DesktopIconBilliards-0.2.9-win-x64.exe -Launch
+pwsh -File scripts/install.ps1 -ExePath .\DesktopIconBilliards-0.2.10-win-x64.exe -Launch
 pwsh -File scripts/verify.ps1
 ```
 
@@ -63,3 +63,4 @@ game/                     完整源码（含 spec、build.ps1、tests）
 ## 许可
 
 MIT，见 [LICENSE](LICENSE)。版权归 @mingjiang-ailab；上游 LXG 的 MIT 声明一并保留。
+

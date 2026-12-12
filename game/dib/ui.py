@@ -220,7 +220,7 @@ class DesktopBilliardsApp:
         try:
             with Image.open(config.ASSETS / 'donation.jpg') as source:
                 image = source.convert('RGB')
-            image.thumbnail((340, 340), Image.Resampling.LANCZOS)
+            image.thumbnail((420, 420), Image.Resampling.LANCZOS)
         except OSError:
             messagebox.showwarning('打赏', '暂时无法打开赞赏图片。', parent=self.root)
             return
@@ -236,7 +236,7 @@ class DesktopBilliardsApp:
         label.image = photo
         label.pack()
         ttk.Label(body, text='赞赏是对这个项目的自愿支持，不包含额外功能或专属技术支持。',
-                  style='Table.TLabel', wraplength=340, justify='center').pack(pady=(10, 0))
+                  style='Table.TLabel', wraplength=420, justify='center').pack(pady=(10, 0))
         ttk.Button(body, text='关闭', command=dialog.destroy, style='Table.TButton').pack(pady=(10, 0))
         dialog.bind('<Escape>', lambda event: dialog.destroy())
 
