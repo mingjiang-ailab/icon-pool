@@ -73,11 +73,26 @@ class BilliardsMotion:
         self.radius = pitch * .46 * BALL_SCALE
         self.white_radius = min(25, self.radius * .9)
         self.rack = []
+        # A tight rack: neighbouring balls touch. Rows are one diameter apart and
+        # the next column sits half a ball lower, so its horizontal step is
+        # sqrt(3) * radius and every neighbour pair is exactly two radii apart.
+        row_gap = self.radius * 2
+        column_gap = self.radius * math.sqrt(3)
+        if columns > 1:
+            # Only a very crowded desktop forces a looser rack than this; both
+            # steps shrink by the same factor so the packing stays regular.
+            room = min(1., (self.width * .46 - self.radius) / (column_gap * (columns - 1)),
+                       (self.height - self.radius * 2) / (row_gap * (columns - 1)))
+            row_gap *= room
+            column_gap *= room
         for column in range(columns):
-            depth = min(column + 1, count - len(self.rack))
+            # ``slot`` keeps every column on the same half-step lattice even when
+            # the last one is only partly filled, so no two balls ever overlap.
+            slot = column + 1
+            depth = min(slot, count - len(self.rack))
             for i in range(depth):
-                x = left + self.width * .52 + column * pitch * .84
-                y = (top + bottom) / 2 + (i - (depth - 1) / 2) * pitch * .95
+                x = left + self.width * .52 + column * column_gap
+                y = (top + bottom) / 2 + (i - (slot - 1) / 2) * row_gap
                 self.rack.append((x, y))
         # Counts every (re)started round so observers can tell rounds apart.
         self.round_serial = 0
