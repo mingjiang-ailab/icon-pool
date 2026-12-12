@@ -1,4 +1,4 @@
-# 桌面图标台球 · Desktop Icon Billiards（Agent Skill + 源码）
+# Icon Pool v1.0 · 桌面图标台球（Agent Skill + 源码）
 
 把 Windows 桌面图标摆成一局台球：移动鼠标瞄准，按住左键蓄力，松手击球，图标会滚动、碰撞、进袋，退出后桌面恢复原样。
 
@@ -11,22 +11,24 @@ Windows 10 / 11 x64 · 单文件 EXE · MIT
 
 作者 / Maintainer：[@mingjiang-ailab](https://github.com/mingjiang-ailab)
 
-> 本项目修改自 [liuxiaogang-com/desktop-icon-billiards](https://github.com/liuxiaogang-com/desktop-icon-billiards)（MIT，原作者 LXG）。本仓库在其 v0.2.4 基础上增加了全套击球音效与新的程序图标，当前版本 0.2.10。
-
-![实机画面](game/docs/images/desktop-gameplay.jpg)
+> 本项目修改自 [liuxiaogang-com/desktop-icon-billiards](https://github.com/liuxiaogang-com/desktop-icon-billiards)（MIT，原作者 LXG）。本仓库在其 v0.2.4 基础上增加了全套击球音效、新的程序图标、可替换的赞赏海报，并把球体比例缩小到 70%，当前版本 0.3.0（技能命名 Icon Pool v1.0）。
 
 ## 这一版加了什么
 
 - **全套音效**：杆头击球（真实录音样本，取自用户提供的打球视频）、母球首次触球（单独的高频"脆响"，一杆一次）、球撞球 5 档力度、撞库 3 档、进袋四段式（袋口轻响 → 下落滑音 → 袋底撞击 → 递减滚动）。`Ctrl+Alt+M` 静音。
-- **新程序图标**：深绿台呢 + 黑 8 号球 + 木纹球杆 + 放射聚光，圆角透明，内嵌 7 种尺寸。
+- **新程序图标**：深绿台呢 + 黑 8 号球 + 木纹球杆 + 放射聚光，圆角透明，内嵌 7 种尺寸；桌面快捷方式、开始菜单与任务栏统一用这张图。
+- **图标自动生成 + 桌面部署**：开局枚举真实桌面项并读 Shell 缩略图，少于 15 个克隆补齐、多于 45 个按优先级裁剪，再以覆盖层方式部署到 `Progman`/`WorkerW` 下并隐藏 `SysListView32`，退出后桌面完全还原（不会新建或移动任何桌面文件）。
+- **球体缩小 30%**：`game/dib/table.py` 新增 `BALL_SCALE = .70`，球面与碰撞半径同步收缩，间距不变，台面观感更空旷；滚动阻尼同步调到 `.62`，避免球在桌面上弹太久。
 - **打包修复**：解决早期包启动即崩的 tkinter / pythoncom / win32com.shell 三类缺失问题。
+
+![实机画面](game/docs/images/desktop-gameplay.jpg)
 
 ## 安装
 
 用现成的 exe：
 
 ```powershell
-pwsh -File scripts/install.ps1 -ExePath .\DesktopIconBilliards-0.2.10-win-x64.exe -Launch
+pwsh -File scripts/install.ps1 -ExePath .\DesktopIconBilliards-0.3.0-win-x64.exe -Launch
 pwsh -File scripts/verify.ps1
 ```
 

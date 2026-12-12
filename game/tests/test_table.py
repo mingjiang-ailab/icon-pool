@@ -399,7 +399,11 @@ class BilliardsMotionTests(unittest.TestCase):
 
     def test_cut_shot_direction_matches_guide_at_different_frame_rates(self):
         for fps in (30, 60, 144):
-            for offset in (15, 50, 65, 68):
+            # Offsets as fractions of the ball radius, so the cases stay
+            # full, half and grazing cuts whatever size the balls are drawn at.
+            probe = BilliardsMotion((0, 0, 1600, 1000), [(64, 64)])
+            r = probe.radius
+            for offset in (r * factor for factor in (.35, 1.16, 1.50, 1.57)):
                 with self.subTest(fps=fps, offset=offset):
                     game = BilliardsMotion((0, 0, 1600, 1000), [(64, 64)])
                     target = game.icons[0]

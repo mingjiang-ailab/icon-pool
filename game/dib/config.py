@@ -21,7 +21,7 @@ AUTHOR = 'mingjiang-ailab'
 # table, so screenshots and recordings of the game keep their source.
 CREDIT = 'GitHub@mingjiang-ailab'
 CREDIT_URL = 'https://github.com/mingjiang-ailab'
-REPOSITORY_URL = 'https://github.com/mingjiang-ailab/desktop-icon-billiards-skill'
+REPOSITORY_URL = 'https://github.com/mingjiang-ailab/icon-pool'
 DOUYIN_CREDIT = '作者 @mingjiang-ailab'
 DOUYIN_URL = 'https://go.liuxiaogang.com/douyin?' + urlencode({'app': INTERNAL_NAME, 'version': VERSION})
 # Author credit printed on the shareable result card.
@@ -57,4 +57,5 @@ HIDE_HOTKEY_VK = 0x48  # H
 # Ctrl+Alt+M mutes or unmutes the hit and pocket sounds.
 SOUND_HOTKEY_ID = 0x5A34
 SOUND_HOTKEY_VK = 0x4D  # M
+
 

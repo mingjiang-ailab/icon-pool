@@ -13,10 +13,13 @@ from .body import Body
 
 # How long a sinking icon keeps its exit animation.
 EXIT_SECONDS = .62
+# Icons are drawn and simulated at 70% of the layout pitch: the rack looks airier
+# and the cloth reads as larger without moving any icon off the desktop grid.
+BALL_SCALE = .70
 MIN_SHOT_CHARGE = 0.
 RAIL_REBOUND = .88
 BALL_IMPULSE = .96
-ROLLING_DRAG = .45
+ROLLING_DRAG = .62
 STOP_SPEED = .008
 
 
@@ -66,8 +69,8 @@ class BilliardsMotion:
         count = len(sizes)
         columns = max(1, math.ceil((math.sqrt(8 * count + 1) - 1) / 2))
         pitch = min(94, self.width * .45 / (columns + .5), self.height * .79 / columns)
-        self.tile = min(64, pitch * .70)
-        self.radius = pitch * .46
+        self.tile = min(64, pitch * .70) * BALL_SCALE
+        self.radius = pitch * .46 * BALL_SCALE
         self.white_radius = min(25, self.radius * .9)
         self.rack = []
         for column in range(columns):
@@ -501,12 +504,9 @@ class BilliardsMotion:
         return False
 
     def _walls(self, body):
-        speed = math.hypot(body.vx, body.vy)
-        if speed:
-            _, kind, _ = self._boundary_event(
-                (body.x, body.y), (body.vx / speed, body.vy / speed), body.radius)
-            if kind == 'pocket':
-                return
+        # Corner mouths are handled by the pocket test in ``step``. Clamping is
+        # never skipped here: a ball heading at a mouth that misses the capture
+        # circle must still be held by the rail instead of leaving the table.
         left, top, right, bottom = self.bounds
         for axis, velocity, low, high in (('x', 'vx', left + body.radius, right - body.radius),
                                           ('y', 'vy', top + body.radius, bottom - body.radius)):
