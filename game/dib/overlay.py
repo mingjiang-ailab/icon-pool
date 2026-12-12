@@ -35,6 +35,21 @@ from .shell import ShellDesktop
 from .table import MIN_SHOT_CHARGE, BilliardsMotion
 from .wallpaper import primary_wallpaper
 
+
+def circle_ball(image):
+    """Round an icon off to a ball, so a tight rack shows the edges touching."""
+    side = max(image.size)
+    square = Image.new('RGBA', (side, side), (0, 0, 0, 0))
+    square.alpha_composite(image, ((side - image.width) // 2, (side - image.height) // 2))
+    scale = 3
+    mask = Image.new('L', (side * scale, side * scale), 0)
+    ImageDraw.Draw(mask).ellipse((1, 1, side * scale - 2, side * scale - 2), fill=255)
+    mask = mask.resize((side, side), Image.Resampling.LANCZOS)
+    square.putalpha(Image.composite(square.getchannel('A'), Image.new('L', (side, side), 0), mask))
+    ImageDraw.Draw(square).ellipse((0, 0, side - 1, side - 1), outline=(8, 20, 18, 90),
+                                   width=max(1, side // 32))
+    return square
+
 BALL_CANVAS = 128
 INTRO_DURATION = 1.25
 INTRO_STAGGER = 0.025
@@ -377,6 +392,9 @@ class BilliardsOverlay:
         self.white_texture = None
         self.white_requests = queue.SimpleQueue()
         self.white_position = None
+        self.eight_index = None
+        self.eight_frame = None
+        self.eight_requests = queue.SimpleQueue()
         self.parent, self.listview = desktop_listview()
         self.geometry = desktop.get_geometry()
         self.monitor_state = monitors()
@@ -500,8 +518,12 @@ class BilliardsOverlay:
             comtypes.CoUninitialize()
 
     def load_icon_sources(self):
-        """Skip unreadable artwork, then clone only usable icons to the minimum count."""
+        """Pick the break roster: 7 desktop icons, 7 roster balls and the black 8."""
         import pywintypes
+        import random
+
+        from . import teams
+        from .art import eight_art
 
         loaded = []
         for index in priority_order(self.items):
@@ -530,19 +552,69 @@ class BilliardsOverlay:
         if not loaded:
             raise RuntimeError('没有获取到图标。请确认桌面上有可用图标，且桌面图标已显示。')
         loaded.sort(key=lambda row: row[0])
-        self.items = [self.items[index] for index, _ in loaded]
-        self.rects = [self.rects[index] for index, _ in loaded]
-        self.fonts = [self.fonts[index] for index, _ in loaded]
-        self.sources = [source for _, source in loaded]
-        self.real_count = len(loaded)
-        extra = fill_sources(self.real_count)
-        for index in extra:
-            self.items.append(dict(self.items[index]))
-            self.rects.append(self.rects[index])
-            self.fonts.append(self.fonts[index])
-            self.sources.append(self.sources[index].copy())
-        self.padded = len(extra)
-        self.ball_info = ball_summary(self.desktop_total, self.real_count, self.padded)
+        # Only seven desktop icons play; the rest of the desktop stays untouched.
+        desktop_pool = random.sample(loaded, min(teams.TEAM_SIZE, len(loaded)))
+        while len(desktop_pool) < teams.TEAM_SIZE:
+            desktop_pool.append(desktop_pool[len(desktop_pool) % max(1, len(desktop_pool))])
+
+        team_key = teams.pick_team()
+        roster = teams.team_roster(team_key)
+        diag.log(f'break: team={team_key} desktop={len(desktop_pool)} roster={len(roster)}')
+
+        tile = 64
+        eight = eight_art(tile, texture=teams.load_custom_texture('eight'))
+        bounds = self.primary_bounds
+        spread = (bounds[2] - bounds[0]) / max(1, teams.TEAM_SIZE * 2 + 2)
+        fake_y = bounds[3] - 48
+
+        def fake_rect(order):
+            cx = bounds[0] + spread * (order + 1)
+            return ((round(cx - 32), round(fake_y - 32), round(cx + 32), round(fake_y + 32)),
+                    (round(cx - 34), round(fake_y + 34), round(cx + 34), round(fake_y + 62)))
+
+        order = [None] * (teams.TEAM_SIZE * 2 + 1)
+        order[teams.EIGHT_SLOT] = ('eight', '黑8')
+        # The black 8 sits in the middle of the third row and the two back
+        # corners belong to different teams, as in a standard 16-ball rack.
+        desktop_slots = [14, 2, 5, 7, 9, 11, 13][:teams.TEAM_SIZE]
+        team_slots = [0, 1, 3, 6, 8, 10, 12][:teams.TEAM_SIZE]
+        for slot, (name, _image) in zip(team_slots, roster):
+            order[slot] = ('team', name)
+        for slot, (index, source) in zip(desktop_slots, desktop_pool):
+            order[slot] = ('desktop', (index, source))
+
+        items, rects, fonts, sources = [], [], [], []
+        for serial, entry in enumerate(order):
+            if entry is None:  # defensive: never leave a hole in the rack
+                entry = ('team', roster[serial % len(roster)][0])
+            kind, payload = entry
+            if kind == 'desktop':
+                index, source = payload
+                items.append(self.items[index])
+                rects.append(self.rects[index])
+                fonts.append(self.fonts[index] or getattr(self, 'font', None))
+                sources.append(source)
+            elif kind == 'team':
+                name = payload
+                image = next(image for label, image in roster if label == name)
+                items.append({'id': f'roster://{team_key}/{name}', 'name': name})
+                rects.append(fake_rect(serial))
+                fonts.append(getattr(self, 'font', None))
+                sources.append(image.copy())
+            else:
+                items.append({'id': 'black-eight', 'name': '黑8'})
+                rects.append(fake_rect(serial))
+                fonts.append(getattr(self, 'font', None))
+                sources.append(eight.copy())
+                self.eight_index = serial
+        self.items = items
+        self.rects = rects
+        self.fonts = fonts
+        self.sources = sources
+        self.real_count = len(sources)
+        self.padded = 0
+        self.team_key = team_key
+        self.ball_info = f'{teams.TEAM_NAMES[team_key]} 7 球 vs 桌面图标 7 球 + 黑8'
         diag.log(f'balls: {self.ball_info}; unreadable={self.skipped}')
 
     def build_templates(self):
@@ -589,7 +661,7 @@ class BilliardsOverlay:
                       + (desktop_bounds[0] + desktop_bounds[2]) / 2)
             bottom = icon[3] - top - desktop_source.height + desktop_bounds[3]
             desktop_sizes.append((desktop_bounds[2] - desktop_bounds[0], desktop_bounds[3] - desktop_bounds[1]))
-            self.sources[index] = source.crop(bounds)
+            self.sources[index] = circle_ball(source.crop(bounds))
             self.templates.append(frame)
             self.anchors.append((left, top, center, bottom))
             self.drawn.append(None)
@@ -598,7 +670,8 @@ class BilliardsOverlay:
             # Resting pose at the real desktop position, before the rack is built.
             self.poses.append((left + center, top + bottom - height / 2,
                                width, height, 0, 0, 1.0))
-        self.table = BilliardsMotion(self.primary_bounds, [source.size for source in self.sources])
+        self.table = BilliardsMotion(self.primary_bounds, [source.size for source in self.sources],
+                                     eight_slot=self.eight_index)
         self.intro_sources = self.sources
         self.sources = []
         for source in self.intro_sources:
@@ -640,6 +713,9 @@ class BilliardsOverlay:
 
     def request_white_texture(self, texture):
         self.white_requests.put(texture.copy() if texture is not None else None)
+
+    def request_eight_texture(self, texture):
+        self.eight_requests.put(texture.copy() if texture is not None else None)
 
     def set_hidden(self, hidden, now):
         """Hide every game window and show the real icons again (or the reverse), pausing the round."""
@@ -859,6 +935,18 @@ class BilliardsOverlay:
             self.drawn = [None] * len(self.items)
 
     def draw_balls(self):
+        if self.eight_index is not None:
+            from .art import eight_art
+
+            while not self.eight_requests.empty():
+                texture = self.eight_requests.get_nowait()
+                side = max(32, self.sources[self.eight_index].width)
+                self.sources[self.eight_index] = eight_art(side, texture=texture)
+                self.eight_frame = None
+                for position in range(len(self.drawn)):
+                    self.drawn[position] = None
+                self.frame_cache.clear()
+                self.frame_cache_bytes = 0
         for index, (hwnd, values) in enumerate(zip(self.windows, self.table.poses)):
             self.poses[index] = values
             cx, cy, width, height, angle, _shift, _label = values

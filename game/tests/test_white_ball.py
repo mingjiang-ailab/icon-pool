@@ -39,7 +39,7 @@ class WhiteBallTests(unittest.TestCase):
         editor.move(SimpleNamespace(x=1000, y=100))
         editor.confirm()
         self.assertEqual(apply.call_count, 1)
-        self.assertEqual(apply.call_args.args[0].getpixel((128, 128)), (255, 0, 0))
+        self.assertEqual(apply.call_args.args[0].convert('RGB').getpixel((128, 128)), (255, 0, 0))
         self.assertFalse(editor.window.winfo_exists())
         apply.reset_mock()
         editor = CropDialog(root, source, apply)

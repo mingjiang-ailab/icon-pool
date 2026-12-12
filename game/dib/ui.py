@@ -108,11 +108,21 @@ class DesktopBilliardsApp:
         self.update_results = queue.SimpleQueue()
         self.settings = self.make_settings()
         self.white_ball_dialog = None
+        self.eight_ball_dialog = None
+        self.break_dialog = None
         self.white_texture = None
         self.white_texture_path = self.settings.path.parent / 'white-ball.png'
         if self.white_texture_path.exists():
             try:
                 self.white_texture = read_texture(self.white_texture_path)
+            except (OSError, ValueError, Image.DecompressionBombError):
+                _write_log('white-ball.log', traceback.format_exc())
+        self.eight_texture = None
+        self.eight_texture_path = self.settings.path.parent / 'eight-ball.png'
+        if self.eight_texture_path.exists():
+            try:
+                with Image.open(self.eight_texture_path) as source:
+                    self.eight_texture = source.convert('RGBA').resize((256, 256), Image.Resampling.LANCZOS)
             except (OSError, ValueError, Image.DecompressionBombError):
                 _write_log('white-ball.log', traceback.format_exc())
         self.felt_enabled = bool(self.settings.get('felt', True))
@@ -128,6 +138,7 @@ class DesktopBilliardsApp:
             'quit': self.close, 'toggle_felt': self.toggle_felt,
             'leaderboard': self.show_leaderboard,
             'white_ball': self.show_white_ball,
+            'break_settings': self.show_break_settings,
             'open_credit': lambda: webbrowser.open(config.DOUYIN_URL),
         }, config.DOUYIN_CREDIT)
         publish_version(root, config.VERSION)
@@ -245,12 +256,65 @@ class DesktopBilliardsApp:
             self.white_ball_dialog.window.lift()
             return
         self.white_ball_dialog = WhiteBallDialog(self.root, self.white_texture_path,
-                                                self.white_texture, self.set_white_texture)
+                                                self.white_texture, self.set_white_texture, 'cue')
 
     def set_white_texture(self, texture):
         self.white_texture = texture
         if self.runner is not None:
             self.runner.overlay.request_white_texture(texture)
+
+    def show_eight_ball(self):
+        if self.eight_ball_dialog is not None and self.eight_ball_dialog.window.winfo_exists():
+            self.eight_ball_dialog.window.lift()
+            return
+        self.eight_ball_dialog = WhiteBallDialog(self.root, self.eight_texture_path,
+                                                 self.eight_texture, self.set_eight_texture, 'eight')
+
+    def set_eight_texture(self, texture):
+        self.eight_texture = texture
+        if self.runner is not None:
+            self.runner.overlay.request_eight_texture(texture)
+
+    def show_break_settings(self):
+        """Team choice plus the two DIY key balls, applied on the next restart."""
+        if self.break_dialog is not None and self.break_dialog.winfo_exists():
+            self.break_dialog.lift()
+            return
+        from . import teams
+
+        dialog = self.break_dialog = tk.Toplevel(self.root)
+        dialog.title('开球设置')
+        dialog.configure(bg='#101b19')
+        dialog.resizable(False, False)
+        body = ttk.Frame(dialog, padding=18, style='Panel.TFrame')
+        body.pack(fill='both', expand=True)
+        ttk.Label(body, text='开球设置', font=(FONT, 13, 'bold'),
+                  style='Table.TLabel').pack(anchor='w')
+        ttk.Label(body, text='每局 7 颗队伍球 + 7 颗桌面图标球 + 黑8，点击「重新开始」生效。',
+                  style='Table.TLabel', wraplength=380, justify='left').pack(anchor='w', pady=(4, 12))
+        choice = tk.StringVar(dialog, value=teams.read_team_choice(self.settings.path))
+        for key, label in ((teams.RANDOM_TEAM, '每局随机'), ('anime', '动漫明星'), ('sports', '体育大佬')):
+            ttk.Radiobutton(body, text=label, value=key, variable=choice,
+                            command=lambda key=key: self.choose_team(key)).pack(anchor='w', pady=2)
+        divider = tk.Frame(body, bg='#263d36', height=1)
+        divider.pack(fill='x', pady=12)
+        ttk.Label(body, text='关键球 DIY（可选照片，自动裁圆并加球边）',
+                  style='Table.TLabel').pack(anchor='w', pady=(0, 8))
+        rows = ttk.Frame(body, style='Panel.TFrame')
+        rows.pack(fill='x')
+        ttk.Button(rows, text='白球外观', command=self.show_white_ball,
+                   style='Table.TButton').pack(side='left', padx=(0, 8))
+        ttk.Button(rows, text='黑8外观', command=self.show_eight_ball,
+                   style='Table.TButton').pack(side='left')
+        ttk.Button(body, text='关闭', command=dialog.destroy,
+                   style='Table.TButton').pack(anchor='e', pady=(16, 0))
+        dialog.bind('<Escape>', lambda event: dialog.destroy())
+
+    def choose_team(self, key):
+        try:
+            self.settings.update(team=key)
+        except OSError:
+            _write_log('ui.log', traceback.format_exc())
 
     def check_updates(self, manual=False):
         if self.closing or not self.panel.is_enabled('update'):
@@ -312,6 +376,7 @@ class DesktopBilliardsApp:
                 overlay.guide_enabled = self.guide_enabled
                 overlay.want_felt = self.felt_enabled
                 overlay.request_white_texture(self.white_texture)
+                overlay.request_eight_texture(self.eight_texture)
             self.watchdog = self.spawn_watchdog()
             self.runner = BilliardsRunner(overlay)
             self.runner.start()

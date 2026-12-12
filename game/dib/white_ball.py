@@ -62,19 +62,21 @@ def save_texture(path, texture):
 
 
 class CropDialog:
-    def __init__(self, parent, source, on_apply):
+    def __init__(self, parent, source, on_apply, kind='cue'):
         self.source = source
         self.on_apply = on_apply
+        self.kind = kind
         self.center = (source.width / 2, source.height / 2)
         self.zoom = 1.
         self.drag = None
         self.pending = None
         self.window = dialog = tk.Toplevel(parent)
         dialog.withdraw()
-        dialog.title('裁切白球图片')
+        dialog.title('裁切黑8图片' if kind == 'eight' else '裁切白球图片')
         dialog.configure(bg=BG)
         dialog.transient(parent)
         dialog.resizable(False, False)
+        self.face_kind = kind
         monitor = win32api.MonitorFromPoint((parent.winfo_rootx(), parent.winfo_rooty()),
                                            win32con.MONITOR_DEFAULTTONEAREST)
         left, top, right, bottom = win32api.GetMonitorInfo(monitor)['Work']
@@ -154,9 +156,11 @@ class CropDialog:
 
     def confirm(self):
         try:
-            self.on_apply(crop_texture(self.source, self.zoom, self.center))
+            from .teams import face_texture
+
+            self.on_apply(face_texture(crop_texture(self.source, self.zoom, self.center), self.face_kind))
         except OSError as error:
-            messagebox.showwarning('白球外观', f'保存失败，请重试。\n\n{error}', parent=self.window)
+            messagebox.showwarning('球体外观', f'保存失败，请重试。\n\n{error}', parent=self.window)
             return
         self.close()
 
@@ -169,19 +173,26 @@ class CropDialog:
 
 
 class WhiteBallDialog:
-    def __init__(self, root, path, texture, on_change):
+    """DIY face for one key ball: the cue ball (``cue``) or the black 8 (``eight``)."""
+
+    TITLES = {'cue': ('白球外观', '默认纯白球'), 'eight': ('黑8外观', '默认黑8')}
+
+    def __init__(self, root, path, texture, on_change, kind='cue'):
         self.path = path
         self.texture = texture
         self.on_change = on_change
+        self.kind = kind
+        title, default_text = self.TITLES.get(kind, self.TITLES['cue'])
+        self.default_text = default_text
         self.window = dialog = tk.Toplevel(root)
-        dialog.title('白球外观')
+        dialog.title(title)
         dialog.configure(bg=BG)
         dialog.resizable(False, False)
         # A transient child would disappear when the stealth toolbar withdraws.
         body = tk.Frame(dialog, bg=BG, padx=24, pady=20)
         body.pack(fill='both', expand=True)
-        tk.Label(body, text='白球外观', font=(FONT, 14, 'bold'), fg=TEXT, bg=BG).pack()
-        tk.Label(body, text='选图后可拖动、缩放，调整圆形裁切',
+        tk.Label(body, text=title, font=(FONT, 14, 'bold'), fg=TEXT, bg=BG).pack()
+        tk.Label(body, text='选图后可拖动、缩放，自动裁成圆形并加上球边',
                  font=(FONT, 9), fg=MUTED, bg=BG).pack(anchor='w', pady=(5, 14))
         self.preview = tk.Label(body, bg=CARD, padx=70, pady=18)
         self.preview.pack(fill='x')
@@ -201,10 +212,16 @@ class WhiteBallDialog:
         y = max(0, (dialog.winfo_screenheight() - dialog.winfo_reqheight()) // 2)
         dialog.geometry(f'+{x}+{y}')
 
+    def art(self, radius):
+        from .art import eight_art
+        if self.kind == 'eight':
+            return eight_art(radius, texture=self.texture)
+        return white_art(radius, shaded=True, texture=self.texture)
+
     def refresh(self):
-        self.photo = ImageTk.PhotoImage(white_art(46, shaded=True, texture=self.texture), master=self.window)
+        self.photo = ImageTk.PhotoImage(self.art(46), master=self.window)
         self.preview.configure(image=self.photo)
-        self.status.configure(text='自定义图片' if self.texture is not None else '默认白球')
+        self.status.configure(text='自定义图片' if self.texture is not None else self.default_text)
         self.reset_button.set(enabled=self.texture is not None or self.path.exists())
 
     def apply(self, texture):
@@ -214,17 +231,19 @@ class WhiteBallDialog:
         self.refresh()
 
     def choose(self):
-        path = filedialog.askopenfilename(parent=self.window, title='选择白球图片',
+        label = '黑8' if self.kind == 'eight' else '白球'
+        path = filedialog.askopenfilename(parent=self.window, title=f'选择{label}图片',
                                          filetypes=[('图片', '*.jpg *.jpeg *.png *.webp')])
         if not path:
             return
         try:
-            CropDialog(self.window, read_source(path), self.apply)
+            CropDialog(self.window, read_source(path), self.apply, self.kind)
         except (OSError, ValueError, Image.DecompressionBombError) as error:
-            messagebox.showwarning('白球外观', f'无法使用这张图片，原外观已保留。\n\n{error}', parent=self.window)
+            messagebox.showwarning(f'{label}外观', f'无法使用这张图片，原外观已保留。\n\n{error}',
+                                   parent=self.window)
 
     def reset(self):
         try:
             self.apply(None)
         except OSError as error:
-            messagebox.showwarning('白球外观', f'恢复默认失败，请重试。\n\n{error}', parent=self.window)
+            messagebox.showwarning('球体外观', f'恢复默认失败，请重试。\n\n{error}', parent=self.window)

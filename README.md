@@ -11,7 +11,14 @@ Windows 10 / 11 x64 · 单文件 EXE · MIT
 
 作者 / Maintainer：[@mingjiang-ailab](https://github.com/mingjiang-ailab)
 
-> 本项目修改自 [liuxiaogang-com/desktop-icon-billiards](https://github.com/liuxiaogang-com/desktop-icon-billiards)（MIT，原作者 LXG）。本仓库在其 v0.2.4 基础上增加了全套击球音效、新的程序图标、可替换的赞赏海报，并把球体比例缩小到 70%，当前版本 0.3.0（技能命名 Icon Pool v1.0）。
+> 本项目修改自 [liuxiaogang-com/desktop-icon-billiards](https://github.com/liuxiaogang-com/desktop-icon-billiards)（MIT，原作者 LXG）。本仓库在其 v0.2.4 基础上增加了全套击球音效、新的程序图标、可替换的赞赏海报，把球体比例缩小到 70%，并升级为两队对抗，当前版本 0.4.0（技能命名 Icon Pool v1.0）。
+
+## 这一版加了什么
+
+- **两队对抗**：每局从「动漫明星」或「体育大佬」中随机或按设置选一队（各 7 球，球面带 1–7 号与名字），与随机抽出的 7 个桌面图标对打，加黑 8 共 15 颗目标球；工具栏「开球设置」可锁定队伍。
+- **标准摆球**：杆架按 16 球规则摆位，黑 8 在第三排正中、两队分占底角，整体贴右侧底线；列距 `√3·r`、行距 `2r`，球面与碰撞圆同径，边缘真正靠在一起。
+- **黑 8 规则**：其余 14 球全部进袋前打黑 8 无效，摆回原位并加罚 30 秒，罚时计入总用时与平均每球用时，影响排名。
+- **关键球 DIY**：主球与黑 8 都能换照片，自动裁圆并烘出球边（白边 / 黑边 + “8”徽标），默认纯白球与标准黑 8；预览与热替换都不需要重开程序。
 
 ## 这一版加了什么
 
@@ -28,7 +35,7 @@ Windows 10 / 11 x64 · 单文件 EXE · MIT
 用现成的 exe：
 
 ```powershell
-pwsh -File scripts/install.ps1 -ExePath .\DesktopIconBilliards-0.3.0-win-x64.exe -Launch
+pwsh -File scripts/install.ps1 -ExePath .\DesktopIconBilliards-0.4.0-win-x64.exe -Launch
 pwsh -File scripts/verify.ps1
 ```
 
@@ -44,10 +51,10 @@ pwsh -File scripts/build-release.ps1
 
 ## 玩法
 
-1. 启动后等图标摆好，鼠标移到白球上选方向，按住左键蓄力（0%～100% 往返，1.5 秒满），松手击球。
-2. 「辅助线」可切换瞄准路线；「台面」关闭后洞口变成回收站图标。
+1. 启动后等球摆好（默认随机队伍），鼠标移到白球上选方向，按住左键蓄力（0%～100% 往返，1.5 秒满），松手击球。
+2. 「辅助线」可切换瞄准路线；「台面」关闭后洞口变成回收站图标；「开球设置」选队伍、换主球与黑 8 外观。
 3. 主窗口显示用时、进球数与剩余数量，点「重新开始」复位，点「退出」或 `Ctrl+Alt+X` 恢复桌面。
-4. 详细规则（计时、球数 15～45、成绩卡片、白球外观、全球排名开关）见 `game/README.md`。
+4. 详细规则（计时、双方球权、黑 8 罚时、成绩卡片、全球排名开关）见 `game/README.md`。
 
 ## 目录
 

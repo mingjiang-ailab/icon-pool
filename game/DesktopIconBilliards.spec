@@ -86,7 +86,10 @@ a = Analysis(
     datas=[(icon_path, 'assets'), (os.path.join(base_dir, 'assets', 'donation.jpg'), 'assets'),
            (os.path.join(base_dir, 'assets', 'desktop-icon-billiards.png'), 'assets'),
            # Recorded sound samples (the cue strike) are played at runtime.
-           (os.path.join(base_dir, 'assets', '*.wav'), 'assets')] + shell_ext_datas,
+           (os.path.join(base_dir, 'assets', '*.wav'), 'assets'),
+           # The two AI rosters drawn as balls in the rack.
+           (os.path.join(base_dir, 'assets', 'teams', 'anime', '*.ico'), 'assets/teams/anime'),
+           (os.path.join(base_dir, 'assets', 'teams', 'sports', '*.ico'), 'assets/teams/sports')] + shell_ext_datas,
     hiddenimports=[
         # app.pyw dispatches --watchdog to this module from inside main(); list
         # it explicitly so the helper can never fall out of the frozen bundle.

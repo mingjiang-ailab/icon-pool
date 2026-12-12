@@ -34,12 +34,13 @@ class ToolbarTests(unittest.TestCase):
     def test_all_actions_are_visible_in_one_borderless_row(self):
         calls = []
         names = ('restart', 'toggle_guide', 'toggle_rank', 'leaderboard', 'toggle_felt',
-                 'check_updates', 'donate', 'quit', 'open_credit')
+                 'check_updates', 'donate', 'quit', 'open_credit', 'break_settings')
         callbacks = {name: lambda name=name: calls.append(name) for name in names}
         panel = MainPanel(self.root, config.VERSION, callbacks, config.CREDIT)
         self.root.update()
         self.assertTrue(self.root.overrideredirect())
-        self.assertEqual(set(panel.pills), {'restart', 'guide', 'rank', 'leaderboard', 'felt', 'update', 'donate', 'quit'})
+        self.assertEqual(set(panel.pills), {'restart', 'guide', 'rank', 'leaderboard', 'felt', 'update',
+                                            'donate', 'quit', 'break_settings'})
         self.assertLess(panel.pills['rank'].winfo_x(), panel.pills['leaderboard'].winfo_x())
         self.assertLess(panel.pills['leaderboard'].winfo_x(), panel.pills['felt'].winfo_x())
         credit = next(widget for widget in panel.shell.winfo_children()

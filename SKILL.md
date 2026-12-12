@@ -1,11 +1,11 @@
 ---
 name: icon-pool
-description: Icon Pool v1.0 —— 把 Windows 桌面图标池变成台球桌的小游戏（桌面图标台球 / Desktop Icon Billiards）。开局自动生成台球图标（桌面图标少于 15 个时克隆补齐、多于 45 个时按优先级裁剪）并部署到桌面覆盖层，白球蓄力击球、图标滚动碰撞进袋，退出后桌面完全还原。当用户要求安装/部署/运行/重新打包、换程序图标或打赏海报、改击球或进袋音效、调整球体大小与台面观感、排查启动报错（tkinter / pythoncom / win32com.shell 缺失），或把这套技能发布到 GitHub 时使用。
+description: Icon Pool v1.0 —— 把 Windows 桌面图标池变成台球桌的小游戏（桌面图标台球 / Desktop Icon Billiards）。每局从「动漫明星 / 体育大佬」两队中随机或按设置选一队（7 球），与随机抽出的 7 个桌面图标组队，加黑 8 按 16 球规则摆架，白球蓄力击球、图标滚动碰撞进袋，退出后桌面完全还原；主球与黑 8 都支持用照片 DIY，黑 8 提前入袋罚 30 秒。当用户要求安装/部署/运行/重新打包、换程序图标或打赏海报、改击球或进袋音效、调整球体大小与摆球、DIY 白球黑 8、选队伍、排查启动报错（tkinter / pythoncom / win32com.shell 缺失），或把这套技能发布到 GitHub 时使用。
 ---
 
 # Icon Pool v1.0 · 桌面图标台球
 
-Windows 10/11 x64 的桌面小游戏：桌面图标池变成台球，白球瞄准蓄力击球，图标滚动、碰撞、进袋，退出后桌面恢复原样。技术栈 Python + tkinter 覆盖层 + pywin32 Shell COM + PyInstaller 单文件打包。仓库根目录的 `game/` 是完整可构建源码（当前 0.3.0，球体按 70% 比例绘制）。
+Windows 10/11 x64 的桌面小游戏：桌面图标池变成台球，白球瞄准蓄力击球，图标滚动、碰撞、进袋，退出后桌面恢复原样。技术栈 Python + tkinter 覆盖层 + pywin32 Shell COM + PyInstaller 单文件打包。仓库根目录的 `game/` 是完整可构建源码（当前 0.4.0，球径按 70% 绘制、球面与碰撞圆同径）。
 
 ## 先确认环境
 
@@ -13,17 +13,25 @@ Windows 10/11 x64 的桌面小游戏：桌面图标池变成台球，白球瞄�
 - 判断"装没装、跑没跑"只看三处：进程 `DesktopIconBilliards`、`%TEMP%\DesktopIconBilliards\error.log`、`%TEMP%\DesktopIconBilliards\diag.log`。
 - 不要用 `Start-Process` 直接拉起 exe：会被宿主会话连带杀掉。始终用 `Start-Process explorer.exe -ArgumentList '"<exe 绝对路径>"'`。
 
-## 开局自动生成图标与桌面部署
+## 开球的阵容、摆球与桌面部署
 
-程序不是"直接玩桌面上现有的图标"，启动时会先自动生成一副球的图标集，再整体部署到桌面覆盖层（`dib/balls.py` + `dib/overlay.py`）：
+一局固定 15 颗目标球 + 1 颗主球，启动时在桌面覆盖层上组阵（`dib/teams.py` + `dib/overlay.py` + `dib/table.py`）：
 
-1. 枚举真实桌面项，读 Shell 缩略图（与桌面显示一致，不是通用占位图）。
-2. 球数恒定落在 15–45 之间：少于 15 个时克隆已有图标补到 15 个（复制的只是游戏里的球面，不新建任何桌面文件）；多于 45 个时按优先级裁剪——快捷方式/程序/系统图标优先保留，其次是普通文件，最后是文件夹（`MIN_BALLS=15`、`MAX_BALLS=45`，15 与 45 都是三角数，满架是标准三角阵）。
-3. 生成的球按三角阵摆到桌面右侧，白球置于左侧，台面按 2:1 比例贴合当前显示器工作区（多屏、竖屏、超宽屏、偏移坐标都自适应）。
-4. 部署方式是在 `Progman`/`WorkerW` 下挂一层子窗口覆盖层，隐藏 `SysListView32`，所以看起来就是"桌面本身变成了球台"；真实桌面文件在游戏期间不被移动或修改，退出后覆盖层销毁、`SysListView32` 复位。
-5. 安装脚本同时重建桌面快捷方式与开始菜单项，快捷方式目标指向 `%LOCALAPPDATA%\Programs\DesktopIconBilliards\DesktopIconBilliards.exe`，图标取自 exe 内嵌 ico（图标与台球主体同源，均为深绿台呢 + 黑 8 号球海报风格）。
+1. 队伍球：从 `game/assets/teams/anime`（动漫明星）或 `game/assets/teams/sports`（体育大佬）取 7 个 `01.ico…07.ico`，按 `dib/teams.py` 的 `ROSTER` 命名上球（球面右下角带 1–7 号与名字）。选队读 `%APPDATA%\DesktopIconBilliards\ui.json` 的 `team`，可选 `random`/`anime`/`sports`；工具栏「开球设置」里切换，下一局「重新开始」生效。
+2. 桌面球：从真实桌面项里随机抽 7 个 Shell 缩略图，圆形裁成球面；桌面不足 7 个时循环复用，不新建任何桌面文件。
+3. 黑 8：`dib/art.py` 的 `eight_art()` 绘制，摆在第三排正中（`teams.EIGHT_SLOT = 4`）；两队各占一颗后排角球，符合 16 球摆架的“8 号居中、底角分属两队”惯例。
+4. 摆球几何：列距 `√3·r`、行距 `2r`，相邻球心距恰好等于直径；球架整体贴右侧底线（`start_x = max(left+width*.40, right-margin-rack_width)`）。
+5. 黑 8 规则：只有其余 14 颗球全部进袋后打黑 8 才有效；提前入袋由 `_black_eight_foul()` 摆回起始点并 `+30 s`（`EIGHT_PENALTY_MS`），罚时计入 `play_ms`，直接影响平均每球用时与排名。
+6. 部署方式是在 `Progman`/`WorkerW` 下挂一层子窗口覆盖层，隐藏 `SysListView32`，所以看起来就是“桌面本身变成了球台”；真实桌面文件在游戏期间不被移动或修改，退出后覆盖层销毁、`SysListView32` 复位。
+7. 安装脚本同时重建桌面快捷方式与开始菜单项，快捷方式目标指向 `%LOCALAPPDATA%\Programs\DesktopIconBilliards\DesktopIconBilliards.exe`，图标取自 exe 内嵌 ico（深绿台呢 + 黑 8 号球海报风格）。
 
-球体绘制与碰撞半径由 `game/dib/table.py` 的 `BALL_SCALE` 控制（默认 `.70`，即图标台球比原始设计小 30%：球心间距不变、球面更小，台面观感更大）。它会同时决定 `tile`、`radius`、`white_radius`，三者必须一起变，否则会出现"看着没碰到却弹开"。
+球面大小与碰撞半径由 `game/dib/table.py` 的 `BALL_SCALE` 控制（默认 `.70`）：`radius` 决定碰撞，`tile` 固定取 `radius * 2`，两者绑在一起才能“看着贴上、实际也贴上”。
+
+## 关键球 DIY（白球 / 黑 8）
+
+- 工具栏「开球设置 → 白球外观 / 黑8外观」选图，`dib/white_ball.py` 的 `CropDialog` 拖拽缩放裁切，`dib/teams.py` 的 `face_texture()` 把照片压进内切圆并烘出球边（白球白边、黑 8 黑边 + “8”徽标）。
+- 成品存 `%APPDATA%\DesktopIconBilliards\white-ball.png` / `eight-ball.png`，默认无文件即纯白球与标准黑 8。
+- 运行中改图通过 `request_white_texture()` / `request_eight_texture()` 队列热替换，不需要重开程序。
 
 ## 安装 / 部署
 
@@ -64,9 +72,8 @@ pwsh -File scripts/build-release.ps1
 
 ## 图标与打赏海报
 
-- `game/assets/desktop-icon-billiards.png`：1024×1024 圆角透明原图。
-- `game/assets/desktop-icon-billiards.ico`：7 个尺寸（16/24/32/48/64/128/256），由 `game/tools/make_icon.py` 生成。
-- spec 用该 ico 内嵌到 exe；换图后必须重新生成 ico 再打包，否则任务栏和快捷方式还是旧图标。
+- `game/assets/teams/anime`、`game/assets/teams/sports`：两队各 7 个 256px `ico`，文件名固定 `01..07`，顺序与 `dib/teams.py` 的 `ROSTER` 对应；换队徽只换文件，不改代码。
+- `game/assets/desktop-icon-billiards.png` / `.ico`：程序图标（1024 原图 + 7 尺寸 ico，由 `game/tools/make_icon.py` 生成），spec 内嵌，换图后必须重新生成 ico 再打包。
 - `game/assets/donation.jpg`：打赏弹窗里的赞赏海报，替换同路径文件即可，`dib/ui.py` 的 `show_donation()` 负责缩放显示。
 
 ## 发布到 GitHub

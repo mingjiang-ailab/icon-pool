@@ -16,6 +16,9 @@ EXIT_SECONDS = .62
 # Icons are drawn and simulated at 70% of the layout pitch: the rack looks airier
 # and the cloth reads as larger without moving any icon off the desktop grid.
 BALL_SCALE = .70
+# Sinking the black 8 before the last object ball is a foul: the ball goes back
+# to its rack spot and the round is charged 30 extra seconds.
+EIGHT_PENALTY_MS = 30_000
 MIN_SHOT_CHARGE = 0.
 RAIL_REBOUND = .88
 BALL_IMPULSE = .96
@@ -43,8 +46,11 @@ class RoundSnapshot:
 class BilliardsMotion:
     """Positions and physics of the white ball and the desktop icon rack."""
 
-    def __init__(self, work_area, sizes):
+    def __init__(self, work_area, sizes, eight_slot=None):
         self.sizes = sizes
+        # Index of the black 8 inside ``icons`` (the third-row centre of a full
+        # 15-ball rack). ``None`` means "no special ball", which the tests use.
+        self.eight_slot = eight_slot
         # The game is always drawn directly on the desktop and always manual.
         self.desktop = True
         self.manual = True
@@ -69,8 +75,10 @@ class BilliardsMotion:
         count = len(sizes)
         columns = max(1, math.ceil((math.sqrt(8 * count + 1) - 1) / 2))
         pitch = min(94, self.width * .45 / (columns + .5), self.height * .79 / columns)
-        self.tile = min(64, pitch * .70) * BALL_SCALE
         self.radius = pitch * .46 * BALL_SCALE
+        # The artwork is a circle of exactly this diameter, so a tight rack shows
+        # the balls edge to edge instead of leaving a gap around each sprite.
+        self.tile = self.radius * 2
         self.white_radius = min(25, self.radius * .9)
         self.rack = []
         # A tight rack: neighbouring balls touch. Rows are one diameter apart and
@@ -85,13 +93,18 @@ class BilliardsMotion:
                        (self.height - self.radius * 2) / (row_gap * (columns - 1)))
             row_gap *= room
             column_gap *= room
+        # The rack sits close to the right rail: the break happens at the foot
+        # end of the table and the cloth in front of the cue stays open.
+        rack_width = column_gap * (columns - 1)
+        margin = max(self.pocket_radius + self.radius * 1.25, self.width * .035)
+        start_x = max(left + self.width * .40, right - margin - rack_width)
         for column in range(columns):
             # ``slot`` keeps every column on the same half-step lattice even when
             # the last one is only partly filled, so no two balls ever overlap.
             slot = column + 1
             depth = min(slot, count - len(self.rack))
             for i in range(depth):
-                x = left + self.width * .52 + column * column_gap
+                x = start_x + column * column_gap
                 y = (top + bottom) / 2 + (i - (slot - 1) / 2) * row_gap
                 self.rack.append((x, y))
         # Counts every (re)started round so observers can tell rounds apart.
@@ -100,7 +113,26 @@ class BilliardsMotion:
         # Pending sound events for this frame: (kind, strength 0..1). The animation
         # thread drains them into the audio layer, so the physics stays headless.
         self.sounds = []
+        self.foul_notice = ''
+        self.foul_notice_at = 0.
         self.reset()
+
+    def _only_black_eight_left(self):
+        """True when every object ball except the black 8 is already pocketed."""
+        return all((index + 1) in self.sunk
+                   for index in range(len(self.icons)) if index != self.eight_slot)
+
+    def _black_eight_foul(self, body):
+        """Respawn the black 8 on its rack spot and add the 30 s penalty."""
+        x, y = self.start_positions[self.eight_slot]
+        body.x, body.y = x, y
+        body.vx = body.vy = body.impact = body.angle = 0.
+        self.penalty_ms += EIGHT_PENALTY_MS
+        self.eight_fouls += 1
+        self.foul_notice = '黑8提前入袋 · 已摆回原位 · 加罚 30 秒'
+        self.foul_notice_at = self.clock
+        self._sound('rail', .35)
+        self._sound('cue', .5)
 
     def reset(self):
         left, top, _, bottom = self.bounds
@@ -111,6 +143,11 @@ class BilliardsMotion:
         self.white_sunk = False
         self.exits = {}
         self.sounds = []
+        # A foul on the black 8 adds 30 s per occurrence to the ranked time.
+        self.penalty_ms = 0
+        self.eight_fouls = 0
+        self.foul_notice = ''
+        self.start_positions = list(self.rack)
         self.state = 'ready'
         self.ready_for = 0.
         # The timed round runs from the first shot to the last icon sinking.
@@ -158,11 +195,11 @@ class BilliardsMotion:
 
     @property
     def play_ms(self):
-        """Whole milliseconds since the first shot; frozen once the table is cleared."""
+        """Whole milliseconds since the first shot, including black-8 foul time."""
         if self.first_shot_at is None:
             return 0
         end = self.finished_at if self.finished_at is not None else self.clock
-        return max(0, round((end - self.first_shot_at) * 1000))
+        return max(0, round((end - self.first_shot_at) * 1000)) + self.penalty_ms
 
     @property
     def round_seconds(self):
@@ -423,6 +460,12 @@ class BilliardsMotion:
                 body.x += body.vx * h
                 body.y += body.vy * h
                 if pocket is not None:
+                    eight = self.eight_slot is not None and index == self.eight_slot + 1
+                    if eight and not self._only_black_eight_left():
+                        # Early black 8: put it back on its rack spot and charge
+                        # 30 seconds instead of counting it as pocketed.
+                        self._black_eight_foul(body)
+                        continue
                     self._sound('pocket', math.hypot(body.vx, body.vy) / max(1., self.height * 1.6))
                     self.sunk.add(index)
                     if index == 0:

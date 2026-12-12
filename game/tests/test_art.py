@@ -218,8 +218,7 @@ class AimPreviewTests(unittest.TestCase):
         self.assertAlmostEqual(roles['ghost'][0][0], target.x - (target.radius + game.white.radius))
         self.assertEqual(roles['ghost'][1], game.white.radius)
         self.assertEqual(roles['target'], ((target.x, target.y), target.radius))
-        # The collision circle is larger than the drawn icon, which is what the faint ring reveals.
-        self.assertGreater(target.radius, game.tile / 2)
+        self.assertAlmostEqual(target.radius, game.tile / 2)
 
     def test_a_rail_hit_only_shows_the_ghost_circle(self):
         game = BilliardsMotion((0, 0, 4200, 700), [(64, 64)])

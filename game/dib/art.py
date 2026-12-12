@@ -295,6 +295,57 @@ def white_art(radius, shaded=False, texture=None):
     return frame.resize((side, side), Image.Resampling.LANCZOS)
 
 
+def eight_art(radius, texture=None):
+    """Draw the black 8 ball, optionally with a photo face baked into a texture."""
+    side = max(3, math.ceil(radius * 2) + 4)
+    if texture is None:
+        frame = Image.new('RGBA', (side * 3, side * 3))
+        draw = ImageDraw.Draw(frame)
+        box = (6, 6, side * 3 - 7, side * 3 - 7)
+        draw.ellipse(box, fill=(21, 21, 23, 255), outline=(12, 12, 13, 255), width=3)
+        # Rim light along the upper-left edge and a gloss dot, matching white_art.
+        draw.arc(box, 186, 288, fill=(96, 104, 112, 255), width=max(2, side // 14))
+        badge = max(6, round(side * .80))
+        bx = (side * 3 - badge) // 2
+        by = (side * 3 - badge) // 2
+        draw.ellipse((bx, by, bx + badge, by + badge), fill=(247, 249, 250, 255))
+        font = None
+        try:
+            from PIL import ImageFont
+            font = ImageFont.truetype('arialbd.ttf', max(6, round(badge * .74)))
+        except Exception:
+            font = None
+        draw.text((bx + badge / 2, by + badge / 2 + badge * .03), '8', fill=(18, 18, 20, 255),
+                  anchor='mm', font=font)
+        shine = max(3, side // 10)
+        draw.ellipse((side * 3 * .24, side * 3 * .16, side * 3 * .24 + shine, side * 3 * .16 + shine),
+                     fill=(255, 255, 255, 60))
+        return frame.resize((side, side), Image.Resampling.LANCZOS)
+    frame = Image.new('RGBA', (side * 3, side * 3))
+    texture_pixels = texture.load()
+    center = (side * 3 - 1) / 2
+    r = max(1, radius * 3)
+    pixels = []
+    for py in range(side * 3):
+        y = (py - center) / r
+        for px in range(side * 3):
+            x = (px - center) / r
+            z2 = 1 - x * x - y * y
+            if z2 < 0:
+                pixels.append((0, 0, 0, 0))
+                continue
+            z = math.sqrt(z2)
+            light = max(0, -.46 * x - .49 * y + .74 * z)
+            shine = math.exp(-((x + .34) ** 2 + (y + .40) ** 2) / .038)
+            tx = round((x + 1) * .5 * (texture.width - 1))
+            ty = round((y + 1) * .5 * (texture.height - 1))
+            color = texture_pixels[tx, ty]
+            factor = .74 + .26 * light
+            pixels.append((*[min(255, round(c * factor + 22 * shine)) for c in color[:3]], 255))
+    frame.putdata(pixels)
+    return frame.resize((side, side), Image.Resampling.LANCZOS)
+
+
 def pocket_particles(frame, index, fade):
     """Draw the ripple and the few sparks that accompany an icon sinking into a pocket."""
     frame = frame.copy()
