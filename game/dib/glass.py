@@ -17,9 +17,20 @@ ASSET = Path(__file__).resolve().parent.parent / 'assets' / 'arena.jpg'
 WHITE = (255, 255, 255)
 
 
+_BACKDROPS = {}
+
+
 def backdrop(size, *, darken=0.52, blur=1.2, centering=(0.5, 0.46)):
-    """The arena photo, cover-cropped to ``size``, blurred a touch and darkened."""
+    """The arena photo, cover-cropped to ``size``, blurred a touch and darkened.
+
+    Cached per size: the poster is redrawn every round at the same geometry, and fitting
+    the photo is the single most expensive step in drawing it.
+    """
     size = (max(1, int(size[0])), max(1, int(size[1])))
+    key = (size, darken, blur, centering)
+    cached = _BACKDROPS.get(key)
+    if cached is not None:
+        return cached.copy()
     try:
         with Image.open(ASSET) as source:
             photo = source.convert('RGB')
@@ -29,7 +40,9 @@ def backdrop(size, *, darken=0.52, blur=1.2, centering=(0.5, 0.46)):
     if blur:
         photo = photo.filter(ImageFilter.GaussianBlur(blur))
     shade = Image.new('RGB', size, (6, 20, 18))
-    return Image.blend(photo, shade, darken).convert('RGBA')
+    out = Image.blend(photo, shade, darken).convert('RGBA')
+    _BACKDROPS[key] = out
+    return out.copy()
 
 
 def vignette(canvas, strength=0.55):
@@ -50,11 +63,32 @@ def vignette(canvas, strength=0.55):
 def _mask(size, radius):
     mask = Image.new('L', (size[0] * 2, size[1] * 2), 0)
     ImageDraw.Draw(mask).rounded_rectangle((-1, -1, size[0] * 2, size[1] * 2), radius=radius * 2, fill=255)
-    return mask.resize(size, Image.Resampling.LANCZOS)
+    return mask.resize(size, Image.Resampling.BOX)
+
+
+def _shadow(canvas, box, radius, pad):
+    """Soft drop shadow, drawn at a quarter size and scaled up.
+
+    Blurring a small mask costs a sixteenth of blurring a panel-sized one, and at this
+    softness nobody can tell the difference.
+    """
+    x0, y0, x1, y1 = box
+    q = 4
+    mw = max(8, (x1 - x0 + 2 * pad) // q)
+    mh = max(8, (y1 - y0 + 2 * pad) // q)
+    layer = Image.new('L', (mw, mh), 0)
+    inset = max(1, pad // q)
+    ImageDraw.Draw(layer).rounded_rectangle((inset, inset + inset // 2, mw - inset, mh - inset),
+                                            radius=max(2, radius // q), fill=110)
+    layer = layer.filter(ImageFilter.GaussianBlur(max(1, pad / (2 * q))))
+    layer = layer.resize((mw * q, mh * q), Image.Resampling.BILINEAR)
+    shade = Image.new('RGBA', layer.size, (0, 0, 0, 255))
+    shade.putalpha(layer)
+    canvas.alpha_composite(shade, (max(0, x0 - pad), max(0, y0 - pad)))
 
 
 def glass(canvas, box, radius=28, *, tint=(255, 255, 255, 30), blur=18, border=86,
-          shadow=44, highlight=54, fill=None):
+          shadow=44, highlight=54, fill=None, source=None):
     """Paste a frosted panel into ``canvas`` at ``box``.
 
     ``tint`` and the border alphas are what tune how "milky" the glass looks: the panel
@@ -69,12 +103,11 @@ def glass(canvas, box, radius=28, *, tint=(255, 255, 255, 30), blur=18, border=8
         return canvas
     mask = _mask(size, radius)
     if shadow:
-        pad = shadow
-        blur_box = (x0 - pad // 2, y0 + pad // 3, x1 + pad // 2, y1 + pad // 2)
-        layer = Image.new('RGBA', canvas.size, (0, 0, 0, 0))
-        ImageDraw.Draw(layer).rounded_rectangle(blur_box, radius=radius, fill=(0, 0, 0, 110))
-        canvas.alpha_composite(layer.filter(ImageFilter.GaussianBlur(pad / 2)))
-    inside = canvas.crop((x0, y0, x1, y1)).filter(ImageFilter.GaussianBlur(blur)).convert('RGBA')
+        _shadow(canvas, (x0, y0, x1, y1), radius, shadow)
+    if source is not None:
+        inside = source.crop((x0, y0, x1, y1)).convert('RGBA')
+    else:
+        inside = canvas.crop((x0, y0, x1, y1)).filter(ImageFilter.GaussianBlur(blur)).convert('RGBA')
     # lift the frosted area a little so it reads as milkier than the photo behind it
     inside = Image.blend(inside, Image.new('RGBA', size, (255, 255, 255, 255)), .10)
     if fill is not None:
@@ -96,10 +129,10 @@ def glass(canvas, box, radius=28, *, tint=(255, 255, 255, 30), blur=18, border=8
     return canvas
 
 
-def pill(canvas, box, radius=None, *, tint=(255, 255, 255, 26), border=88, blur=12, accent=None):
+def pill(canvas, box, radius=None, *, tint=(255, 255, 255, 26), border=88, blur=12, accent=None, source=None):
     """A small glass pill, optionally washed with an accent colour (active buttons)."""
     radius = radius if radius is not None else (box[3] - box[1]) / 2
-    glass(canvas, box, int(radius), tint=tint, border=border, blur=blur, shadow=0, highlight=70)
+    glass(canvas, box, int(radius), tint=tint, border=border, blur=blur, shadow=0, highlight=70, source=source)
     if accent:
         layer = Image.new('RGBA', canvas.size, (0, 0, 0, 0))
         x0, y0, x1, y1 = (int(round(value)) for value in box)

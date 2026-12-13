@@ -134,12 +134,18 @@ def render_card(view, *, when=None, credit='', site=''):
 
     canvas = glass.vignette(glass.backdrop((width, height), darken=.34), .30)
     canvas.alpha_composite(_glow((width, height), (width // 2, 420 * s), 520 * s, tier_colour, .26))
+    # One blur for the whole backdrop: every panel samples this instead of blurring its
+    # own crop, which keeps drawing the poster well under a second.
+    small = canvas.resize((max(2, canvas.width // 3), max(2, canvas.height // 3)),
+                          Image.Resampling.BILINEAR)
+    frosted = small.filter(ImageFilter.GaussianBlur(5.4 * s)).resize(canvas.size,
+                                                                   Image.Resampling.BILINEAR)
 
     margin = 56 * s
     right = width - margin
 
     # -- header glass ---------------------------------------------------------------
-    glass.glass(canvas, (margin, 56 * s, right, 196 * s), 32 * s, blur=16 * s, shadow=40 * s)
+    glass.glass(canvas, (margin, 56 * s, right, 196 * s), 32 * s, source=frosted, shadow=40 * s)
     draw = ImageDraw.Draw(canvas)
     try:
         with Image.open(LOGO) as source:
@@ -155,14 +161,15 @@ def render_card(view, *, when=None, credit='', site=''):
 
     # -- hero glass ------------------------------------------------------------------
     hero = (margin, 216 * s, right, 900 * s)
-    glass.glass(canvas, hero, 44 * s, blur=22 * s, shadow=52 * s)
+    glass.glass(canvas, hero, 44 * s, source=frosted, shadow=52 * s)
     draw = ImageDraw.Draw(canvas)
     centre = width / 2
     if ranked:
         badge_font = cjk(40 * s, bold=True)
         badge_width = _text_width(draw, tier, badge_font) + 104 * s
         box = (centre - badge_width / 2, 258 * s, centre + badge_width / 2, 340 * s)
-        glass.pill(canvas, box, 41 * s, tint=tier_colour + (26,), border=120, accent=tier_colour)
+        glass.pill(canvas, box, 41 * s, tint=tier_colour + (26,), border=120, accent=tier_colour,
+                   source=frosted)
         draw = ImageDraw.Draw(canvas)
         glass.text_shadow(draw, (centre, 299 * s), tier, badge_font, tier_colour, anchor='mm')
         glass.text_shadow(draw, (centre, 386 * s), '本局全球排名', cjk(30 * s), MUTED, anchor='mm')
@@ -198,7 +205,8 @@ def render_card(view, *, when=None, credit='', site=''):
         if message:
             font = cjk(30 * s)
             pill_width = min(width - 2 * margin - 40 * s, _text_width(draw, message, font) + 88 * s)
-            glass.pill(canvas, (centre - pill_width / 2, 660 * s, centre + pill_width / 2, 738 * s), 39 * s)
+            glass.pill(canvas, (centre - pill_width / 2, 660 * s, centre + pill_width / 2, 738 * s), 39 * s,
+                       source=frosted)
             draw = ImageDraw.Draw(canvas)
             glass.text_shadow(draw, (centre, 699 * s), message, font, MUTED, anchor='mm')
 
@@ -209,7 +217,7 @@ def render_card(view, *, when=None, credit='', site=''):
     tile_width = (right - margin - gap * 3) / 4
     for index, (label, value, unit) in enumerate(tiles):
         x0 = margin + index * (tile_width + gap)
-        glass.glass(canvas, (x0, 926 * s, x0 + tile_width, 1086 * s), 26 * s, blur=14 * s, shadow=30 * s,
+        glass.glass(canvas, (x0, 926 * s, x0 + tile_width, 1086 * s), 26 * s, source=frosted, shadow=30 * s,
                     border=58)
         draw = ImageDraw.Draw(canvas)
         glass.text_shadow(draw, (x0 + 24 * s, 954 * s), label, cjk(25 * s), MUTED)

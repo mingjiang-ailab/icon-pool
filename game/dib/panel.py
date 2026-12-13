@@ -8,6 +8,7 @@ The main panel is a single borderless toolbar with all actions visible.
 from __future__ import annotations
 
 import os
+import time
 import tkinter as tk
 from tkinter import ttk
 
@@ -15,9 +16,9 @@ import win32api
 import win32con
 import win32gui
 
-from PIL import Image, ImageDraw, ImageTk
+from PIL import Image, ImageDraw, ImageFilter, ImageTk
 
-from . import card, diag, glass
+from . import card, diag, fx, glass
 from .release_notes import note_blocks
 
 BG = '#0e1a18'
@@ -79,8 +80,42 @@ class Pill(tk.Label):
         self._paint()
 
     def _hover(self, value):
+        was = self.hover
         self.hover = value
         self._paint()
+        if value and not was:
+            self._decode()
+
+    def _decode(self):
+        """Scramble the label for a moment, then let the characters resolve.
+
+        It costs nothing, runs only on hover, and gives the buttons a small signature that
+        a plain rectangle never has.
+        """
+        job = getattr(self, '_decode_job', None)
+        if job:
+            try:
+                self.after_cancel(job)
+            except tk.TclError:
+                pass
+            self._decode_job = None
+        target = self.cget('text')
+        if not target:
+            return
+        steps = 6
+        seed = int(time.time() * 1000) % 9973
+
+        def step(index=0):
+            self._decode_job = None
+            if not self.winfo_exists():
+                return
+            self.configure(text=fx.decode(target, index / steps, seed))
+            if index + 1 < steps:
+                self._decode_job = self.after(30, lambda: step(index + 1))
+            else:
+                self.configure(text=target)
+
+        step()
 
     def _release(self, event):
         inside = 0 <= event.x < self.winfo_width() and 0 <= event.y < self.winfo_height()
@@ -379,11 +414,18 @@ class MainPanel:
             ox, oy = self.drag_offset
             self.root.geometry(f'+{event.x_root - ox}+{event.y_root - oy}')
 
+    def _command(self, command):
+        """Toolbar entries store the callback *name*; restart and quit store the function."""
+        if not isinstance(command, str):
+            return command
+        return self.callbacks.get(command) or self.callbacks.get(command + 's')
+
     def _release(self, event):
         key = self._hit(*self._point(event))
         if self.pressed is not None and key == self.pressed:
             box, command, enabled = self.rects[self.pressed]
-            if enabled and command:
+            command = self._command(command)
+            if enabled and callable(command):
                 command()
         self.pressed = None
         self.drag_offset = None
@@ -401,24 +443,45 @@ class MainPanel:
 
 
 class ResultDialog:
-    """The round-end window: a preview of the shareable result card and the buttons to share it.
+    """The round-end window: the result card, tilted live under the cursor.
 
-    :meth:`update` takes a ``view`` dict and may be called every frame; the card is only redrawn
-    when the view changes. Keys: ``time``, ``average``, ``balls``, ``shots``, ``note`` and
-    ``rank`` (phase ``off`` / ``unavailable`` / ``skipped`` / ``pending`` / ``ok`` / ``error``).
+    The card is a still image, but the window is not: moving the mouse tilts it in
+    perspective, drags a spotlight and a comet tail across the glass, prisms the edges
+    apart, and pulls the share buttons a few pixels toward the pointer. Everything is
+    composed into one Pillow frame per tick and handed to a single canvas item, so the
+    window never flickers from partial widget repaints.
     """
 
     PREVIEW = (600, 750)
+    FRAME_MS = 40
+    TILT_PAD = 16
 
     def __init__(self, root, callbacks, credit='', site=''):
         self.callbacks = callbacks
         self.credit = credit
         self.site = site
         self.image = None
-        self.photo = None
+        self.card = None
         self.last = None
         self.folder = None
         self.root = root
+        self.photo = None
+        self.stage_size = self.PREVIEW
+        self.stage_bg = None
+        self.pointer = None
+        self.motion = (0.0, 0.0)
+        self.phase = 0.
+        self.trail = []
+        self.ripples = []
+        self.last_input = 0.
+        self._tick = None
+        self._decoding = None
+        self._warped = None
+        self._warp_key = None
+        self._card_shadow = None
+        self._aurora_cache = {}
+        self._ring_cache = {}
+        self.buttons = []
         self.top = tk.Toplevel(root)
         try:
             self._build(root, callbacks)
@@ -444,21 +507,28 @@ class ResultDialog:
         self.backdrop.place(x=0, y=0, relwidth=1, relheight=1)
         self.backdrop.lower()
 
-        self.photo = ImageTk.PhotoImage(Image.new('RGB', self.PREVIEW, CARD), master=top)
-        self.preview = tk.Label(shell, image=self.photo, bg=BG, bd=0)
-        self.preview.pack()
+        self.stage = tk.Canvas(shell, width=self.PREVIEW[0], height=self.PREVIEW[1], bd=0,
+                               highlightthickness=0, bg='#08120f', cursor='hand2')
+        self.stage.pack()
+        self.stage_item = self.stage.create_image(0, 0, anchor='nw')
+        self.stage.bind('<Motion>', self._on_motion)
+        self.stage.bind('<Leave>', self._on_leave)
+        self.stage.bind('<ButtonRelease-1>', self._on_click)
+        self.stage.bind('<Button-1>', self._on_click)
+        shell.bind('<Motion>', self._on_motion)
 
         if callbacks.get('leaderboard'):
             Pill(shell, '查看排行榜  ›', callbacks['leaderboard'], 'glass_ghost', pady=8).pack(fill='x')
 
-        share = tk.Frame(shell, bg=BG, padx=12, pady=12)
-        share.pack(fill='x')
-        for column, (text, command, kind) in enumerate((
-                ('保存图片', self.save, 'glass'), ('复制图片', self.copy, 'glass'),
-                ('再来一局', callbacks['again'], 'glass_primary'))):
-            share.columnconfigure(column, weight=1, uniform='actions')
-            Pill(share, text, command, kind, bold=kind.endswith('primary'), padx=8, pady=11).grid(
-                row=0, column=column, sticky='ew', padx=(0 if column == 0 else 6, 0 if column == 2 else 6))
+        self.share = tk.Frame(shell, bg=BG, height=52)
+        self.share.pack(fill='x', padx=12, pady=12)
+        self.share.pack_propagate(False)
+        for text, command, kind in (('保存图片', self.save, 'glass'), ('复制图片', self.copy, 'glass'),
+                                    ('再来一局', callbacks['again'], 'glass_primary')):
+            self.buttons.append(Pill(self.share, text, command, kind, bold=kind.endswith('primary'),
+                                     padx=8, pady=11))
+        self._magnetic = {}
+
         status = self.status = tk.Frame(shell, bg=BG, height=30)
         status.pack_propagate(False)
         self.feedback_text = tk.StringVar(top)
@@ -474,6 +544,7 @@ class ResultDialog:
         self._fit_screen(root)
         top.lift()
 
+    # -- layout -------------------------------------------------------------------------
     def _fit_screen(self, root):
         # Use the toolbar's monitor and its work area (excluding the taskbar),
         # with measured native borders and DPI-scaled controls rather than a fixed height.
@@ -485,20 +556,56 @@ class ResultDialog:
         x0, y0, x1, y1 = win32gui.GetWindowRect(hwnd)
         border_w = x1 - x0 - top.winfo_width()
         border_h = y1 - y0 - top.winfo_height()
-        extra_w = top.winfo_reqwidth() - self.photo.width() + border_w
-        extra_h = top.winfo_reqheight() - self.photo.height() + border_h
+        extra_w = top.winfo_reqwidth() - self.PREVIEW[0] + border_w
+        extra_h = top.winfo_reqheight() - self.PREVIEW[1] + border_h
         scale = min(1, (right - left - extra_w - 32) / self.PREVIEW[0],
                     (bottom - upper - extra_h - 32) / self.PREVIEW[1])
-        self.preview_size = (max(1, int(self.PREVIEW[0] * scale)), max(1, int(self.PREVIEW[1] * scale)))
-        frame = self.image.resize(self.preview_size, Image.Resampling.LANCZOS) if self.image else Image.new('RGB', self.preview_size, CARD)
-        self.photo = ImageTk.PhotoImage(frame, master=top)
-        self.preview.configure(image=self.photo)
+        self.stage_size = (max(1, int(self.PREVIEW[0] * scale)), max(1, int(self.PREVIEW[1] * scale)))
+        self.stage.configure(width=self.stage_size[0], height=self.stage_size[1])
+        self.stage_bg = glass.backdrop(self.stage_size, darken=.46, blur=1.4, centering=(.5, .40))
+        self._layout_share()
+        self._rescale_card()
         top.update_idletasks()
         width, height = top.winfo_reqwidth() + border_w, top.winfo_reqheight() + border_h
         self._paint_backdrop(width, height)
         x = left + max(0, (right - left - width) // 2)
         y = upper + max(0, (bottom - upper - height) // 2)
         top.geometry(f'+{x}+{y}')
+
+    def _rescale_card(self):
+        self._warped, self._warp_key = None, None
+        self._aurora_cache, self._ring_cache = {}, {}
+        if self.image is None:
+            self.card = None
+            self._card_shadow = None
+            self._compose()
+            return
+        pad = self.TILT_PAD
+        width, height = self.stage_size
+        inner = (max(20, width - 2 * pad), max(20, height - 2 * pad))
+        self.card = self.image.resize(inner, Image.Resampling.LANCZOS)
+        # the drop shadow never changes, so it is baked once instead of blurred per frame
+        layer = Image.new('RGBA', self.stage_size, (0, 0, 0, 0))
+        alpha = self.card.convert('RGBA').getchannel('A').point(lambda value: int(value * .55))
+        layer.paste((0, 0, 0, 255), ((width - self.card.width) // 2 + 6,
+                                     (height - self.card.height) // 2 + 12), alpha)
+        self._card_shadow = layer.filter(ImageFilter.GaussianBlur(10))
+        self._compose()
+
+    def _layout_share(self):
+        """Place the share buttons so they can be nudged toward the pointer."""
+        self.share.update_idletasks()
+        total = self.share.winfo_width() or self.share.winfo_reqwidth()
+        if total <= 1:
+            total = self.PREVIEW[0] - 24
+        height = max(34, self.share.winfo_height())
+        gap = 6
+        width = (total - 2 * gap) / 3
+        self._magnetic = {}
+        for index, button in enumerate(self.buttons):
+            x = round(index * (width + gap))
+            button.place(x=x, y=0, width=int(width), height=int(height))
+            self._magnetic[index] = (x, 0)
 
     def _paint_backdrop(self, width, height):
         """The window behind the card: the same arena photo under a glass panel."""
@@ -508,10 +615,126 @@ class ResultDialog:
         self.backdrop_photo = ImageTk.PhotoImage(image.convert('RGB'), master=self.top)
         self.backdrop.configure(image=self.backdrop_photo)
 
+    # -- live effects --------------------------------------------------------------------
+    def _on_motion(self, event):
+        width, height = self.stage_size
+        self.pointer = (event.x, event.y)
+        self.motion = ((event.x / max(1, width)) * 2 - 1, (event.y / max(1, height)) * 2 - 1)
+        self.trail.append([event.x, event.y, 1.0])
+        del self.trail[:-18]
+        self.last_input = time.time()
+        self._magnet(event.x_root, event.y_root)
+        self._start()
+
+    def _on_leave(self, event):
+        self.pointer = None
+        self.motion = (0.0, 0.0)
+        self._set_magnet({})
+
+    def _on_click(self, event):
+        self.ripples.append([event.x, event.y, 0.0])
+        self.last_input = time.time()
+        self._start()
+
+    def _magnet(self, root_x, root_y):
+        offsets = {}
+        for index, button in enumerate(self.buttons):
+            centre = (button.winfo_rootx() + button.winfo_width() / 2,
+                      button.winfo_rooty() + button.winfo_height() / 2)
+            dx, dy = root_x - centre[0], root_y - centre[1]
+            distance = (dx * dx + dy * dy) ** .5
+            if distance < 110:
+                pull = (1 - distance / 110) * 7
+                offsets[index] = (round(dx / distance * pull) if distance else 0,
+                                  round(dy / distance * pull) if distance else 0)
+        self._set_magnet(offsets)
+
+    def _set_magnet(self, offsets):
+        for index, button in enumerate(self.buttons):
+            base = self._magnetic.get(index)
+            if base is None:
+                continue
+            dx, dy = offsets.get(index, (0, 0))
+            button.place_configure(x=base[0] + dx, y=base[1] + dy)
+
+    def _start(self):
+        if self._tick is None and self.alive():
+            self._tick = self.top.after(self.FRAME_MS, self._step)
+
+    def _step(self):
+        self._tick = None
+        if not self.alive():
+            return
+        self.phase += .045
+        for point in self.trail:
+            point[2] -= .07
+        self.trail = [point for point in self.trail if point[2] > 0]
+        for ripple in self.ripples:
+            ripple[2] += .08
+        self.ripples = [ripple for ripple in self.ripples if ripple[2] < 1]
+        self._compose()
+        busy = time.time() - self.last_input < 1.2 or self.trail or self.ripples
+        if busy:
+            self._start()
+
+    def _cached(self, store, key, build, limit=12):
+        frame = store.get(key)
+        if frame is None:
+            if len(store) > limit:
+                store.clear()
+            frame = store[key] = build()
+        return frame
+
+    def _card_layer(self):
+        """The tilted card, rebuilt only when the pointer settles somewhere new."""
+        dx, dy = self.motion
+        key = (round(dx, 2), round(dy, 2))
+        if key != self._warp_key:
+            warped = fx.tilt(self.card, dx, dy)
+            warped = fx.disperse(warped, (abs(dx) + abs(dy)) * 2.4, ring=24, band=22)
+            self._warped, self._warp_key = warped, key
+        return self._warped
+
+    def _compose(self):
+        width, height = self.stage_size
+        frame = self.stage_bg.copy() if self.stage_bg is not None else Image.new('RGBA', (width, height))
+        # aurora and ring are slow to build and drift slowly, so each quarter-phase is
+        # drawn once and reused for the frames that share it
+        aurora = self._cached(self._aurora_cache, int(self.phase * 8) % 4096,
+                              lambda: fx.aurora((width, height), self.phase))
+        frame = Image.blend(frame.convert('RGB'), aurora, .30).convert('RGBA')
+        if self.card is not None:
+            dx, dy = self.motion
+            warped = self._card_layer()
+            box = ((width - warped.width) // 2 + int(-dx * 6),
+                   (height - warped.height) // 2 + int(-dy * 6))
+            if self._card_shadow is not None:
+                frame.alpha_composite(self._card_shadow)
+            frame.alpha_composite(warped, box)
+            ring = self._cached(self._ring_cache, int(self.phase * 8) % 4096,
+                                lambda: fx.gradient_ring((warped.width, warped.height), self.phase,
+                                                         radius=24, width=2, alpha=120))
+            frame.alpha_composite(ring, box)
+        centre = self.pointer or (width / 2, height / 2)
+        frame = fx.screen(frame, fx.spotlight((width, height), centre, max(width, height) * .55,
+                                              strength=.30 if self.pointer else .16))
+        if self.trail:
+            frame.alpha_composite(fx.trail((width, height), self.trail))
+        for ripple in self.ripples:
+            frame.alpha_composite(fx.ripple((width, height), (ripple[0], ripple[1]), ripple[2]))
+        self.photo = ImageTk.PhotoImage(frame.convert('RGB'), master=self.top)
+        self.stage.itemconfigure(self.stage_item, image=self.photo)
+
     def alive(self):
         return self.top is not None and self.top.winfo_exists()
 
     def close(self):
+        if self._tick is not None:
+            try:
+                self.top.after_cancel(self._tick)
+            except Exception:
+                pass
+            self._tick = None
         if self.alive():
             diag.log('result close requested')
             self.top.destroy()
@@ -532,6 +755,7 @@ class ResultDialog:
         except Exception:
             self.last, self.image = previous, previous_image
             raise
+        self._rescale_card()
         diag.log(f'result rendered: rank_phase={view["rank"]["phase"]} '
                  f'window_state={self.top.state()} visible={self.top.winfo_viewable()}')
 
