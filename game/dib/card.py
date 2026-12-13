@@ -16,6 +16,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
+from . import glass
+
 WIDTH, HEIGHT = 1080, 1350
 SCALE = 2  # drawn at twice the size and shrunk back: Pillow shapes have no anti-aliasing
 
@@ -27,6 +29,7 @@ MUTED = (138, 166, 158)
 ACCENT = (105, 221, 179)
 ACCENT_LIGHT = (182, 251, 224)
 GOLD = (242, 202, 135)
+WHITE = (255, 255, 255)
 
 # (minimum percentile, title, colour): the first row whose minimum is reached wins.
 TIERS = (
@@ -117,6 +120,8 @@ def _hero_rank(draw, canvas_width, y, rank, s, colour):
 def render_card(view, *, when=None, credit='', site=''):
     """Draw the result card for a ``view`` (the dict the result window is fed). Returns an RGB image.
 
+    The poster is a championship-hall photo with frosted glass panels floating on it: the
+    numbers live on glass, so the photo's lights and colours still read through every panel.
     ``view`` keys: ``time``, ``average``, ``balls``, ``shots`` (display strings) and ``rank``, a
     dict with ``phase`` and, when ``phase == 'ok'``, the numbers ``rank``, ``percentile``,
     ``best_rank`` and ``new_best``.
@@ -127,118 +132,112 @@ def render_card(view, *, when=None, credit='', site=''):
     ranked = rank.get('phase') == 'ok'
     tier, tier_colour = tier_for(rank['percentile']) if ranked else (None, ACCENT)
 
-    canvas = _gradient((width, height), BG_TOP, BG_BOTTOM)
-    canvas.alpha_composite(_glow((width, height), (width // 2, 520 * s), 520 * s, tier_colour, .34))
-    canvas.alpha_composite(_glow((width, height), (width - 40 * s, height - 120 * s), 460 * s, ACCENT, .16))
-    decoration = Image.new('RGBA', (width, height))
-    deco = ImageDraw.Draw(decoration)
-    for cx, cy in ((0, 0), (width, 0), (0, height), (width, height)):  # four pockets in the corners
-        for radius, alpha in ((210, 20), (150, 14)):
-            r = radius * s
-            deco.ellipse((cx - r, cy - r, cx + r, cy + r), outline=(105, 221, 179, alpha), width=3 * s)
-    canvas.alpha_composite(decoration)
-    draw = ImageDraw.Draw(canvas)
-    margin = 96 * s
+    canvas = glass.vignette(glass.backdrop((width, height), darken=.34), .30)
+    canvas.alpha_composite(_glow((width, height), (width // 2, 420 * s), 520 * s, tier_colour, .26))
 
-    # -- header: icon, name, date --------------------------------------------------
+    margin = 56 * s
+    right = width - margin
+
+    # -- header glass ---------------------------------------------------------------
+    glass.glass(canvas, (margin, 56 * s, right, 196 * s), 32 * s, blur=16 * s, shadow=40 * s)
+    draw = ImageDraw.Draw(canvas)
     try:
         with Image.open(LOGO) as source:
-            logo = source.convert('RGBA').resize((80 * s, 80 * s), Image.Resampling.LANCZOS)
-        canvas.alpha_composite(logo, (margin, 82 * s))
+            logo = source.convert('RGBA').resize((78 * s, 78 * s), Image.Resampling.LANCZOS)
+        canvas.alpha_composite(logo, (margin + 28 * s, 87 * s))
     except OSError:
         pass
-    draw.text((margin + 104 * s, 82 * s), '桌面图标台球', font=cjk(46 * s, bold=True), fill=TEXT)
-    draw.text((margin + 106 * s, 144 * s), '把桌面图标打成一局台球', font=cjk(24 * s), fill=MUTED)
+    glass.text_shadow(draw, (margin + 126 * s, 88 * s), '桌面图标台球', cjk(44 * s, bold=True), TEXT)
+    glass.text_shadow(draw, (margin + 128 * s, 144 * s), '把桌面图标打成一局台球', cjk(23 * s), MUTED)
     when = when or time.localtime()
-    draw.text((width - margin, 92 * s), time.strftime('%Y.%m.%d', when), font=numerals(26 * s), fill=MUTED, anchor='ra')
+    glass.text_shadow(draw, (right - 30 * s, 94 * s), time.strftime('%Y.%m.%d', when),
+                      numerals(26 * s), MUTED, anchor='ra')
 
-    # -- hero ----------------------------------------------------------------------
+    # -- hero glass ------------------------------------------------------------------
+    hero = (margin, 216 * s, right, 900 * s)
+    glass.glass(canvas, hero, 44 * s, blur=22 * s, shadow=52 * s)
+    draw = ImageDraw.Draw(canvas)
     centre = width / 2
     if ranked:
         badge_font = cjk(40 * s, bold=True)
-        badge_width = _text_width(draw, tier, badge_font) + 96 * s
-        box = (centre - badge_width / 2, 270 * s, centre + badge_width / 2, 348 * s)
-        # Translucent shapes go on their own layer: drawing RGBA fills straight onto the canvas
-        # would overwrite the pixels instead of blending with them.
-        layer = Image.new('RGBA', canvas.size)
-        _rounded(ImageDraw.Draw(layer), box, 39 * s, fill=tier_colour + (46,))
-        canvas.alpha_composite(layer)
-        draw.text((centre, 309 * s), tier, font=badge_font, fill=tier_colour, anchor='mm')
-        draw.text((centre, 408 * s), '本局全球排名', font=cjk(30 * s), fill=MUTED, anchor='mm')
-        _hero_rank(draw, width, 420 * s, rank['rank'], s, tier_colour)
+        badge_width = _text_width(draw, tier, badge_font) + 104 * s
+        box = (centre - badge_width / 2, 258 * s, centre + badge_width / 2, 340 * s)
+        glass.pill(canvas, box, 41 * s, tint=tier_colour + (26,), border=120, accent=tier_colour)
+        draw = ImageDraw.Draw(canvas)
+        glass.text_shadow(draw, (centre, 299 * s), tier, badge_font, tier_colour, anchor='mm')
+        glass.text_shadow(draw, (centre, 386 * s), '本局全球排名', cjk(30 * s), MUTED, anchor='mm')
+        _hero_rank(draw, width, 404 * s, rank['rank'], s, tier_colour)
         percentage = f'{rank["percentile"]:.2f}'.rstrip('0').rstrip('.')
-        parts = (('超过  ', cjk(32 * s)), (f'{percentage}%', numerals(110 * s)),
+        parts = (('超过  ', cjk(32 * s)), (f'{percentage}%', numerals(112 * s)),
                  ('  的全球玩家', cjk(32 * s)))
         lengths = [_text_width(draw, text, font) for text, font in parts]
         x = (width - sum(lengths)) / 2
         for (text, font), length in zip(parts, lengths):
-            draw.text((x, 828 * s), text, font=font, fill=ACCENT_LIGHT if '%' in text else TEXT, anchor='ls')
+            colour = ACCENT_LIGHT if '%' in text else TEXT
+            glass.text_shadow(draw, (x, 806 * s), text, font, colour, anchor='ls')
             x += length
-        bar_left, bar_right = 190 * s, width - 190 * s
-        bar_top, bar_bottom = 868 * s, 882 * s
+        bar_left, bar_right = 172 * s, width - 172 * s
+        bar_top, bar_bottom = 846 * s, 862 * s
         track = Image.new('RGBA', canvas.size)
-        _rounded(ImageDraw.Draw(track), (bar_left, bar_top, bar_right, bar_bottom), 7 * s,
-                 fill=ACCENT_LIGHT + (70,), outline=ACCENT_LIGHT + (105,), width=s)
+        _rounded(ImageDraw.Draw(track), (bar_left, bar_top, bar_right, bar_bottom), 8 * s,
+                 fill=WHITE + (34,), outline=WHITE + (86,), width=s)
         canvas.alpha_composite(track)
         filled = (bar_right - bar_left) * max(0, min(100, rank['percentile'])) / 100
         if filled > 0:
-            _rounded(draw, (bar_left, bar_top, bar_left + filled, bar_bottom),
-                     min(7 * s, filled / 2), fill=ACCENT_LIGHT)
+            _rounded(ImageDraw.Draw(canvas), (bar_left, bar_top, bar_left + filled, bar_bottom),
+                     min(8 * s, filled / 2), fill=ACCENT_LIGHT + (235,))
     else:
-        draw.text((centre, 300 * s), '平均每颗用时', font=cjk(34 * s), fill=MUTED, anchor='mm')
+        glass.text_shadow(draw, (centre, 306 * s), '平均每颗用时', cjk(34 * s), MUTED, anchor='mm')
         value = view['average']
         big = _fit_font(draw, value, numerals, 250 * s, 680 * s)
-        draw.text((centre - 30 * s, 520 * s), value, font=big, fill=ACCENT, anchor='ms')
-        draw.text((centre + _text_width(draw, value, big) / 2 - 10 * s, 520 * s), '秒', font=cjk(64 * s, bold=True),
-                  fill=ACCENT, anchor='ls')
+        glass.text_shadow(draw, (centre - 34 * s, 546 * s), value, big, ACCENT, anchor='ms')
+        glass.text_shadow(draw, (centre + _text_width(draw, value, big) / 2 - 12 * s, 546 * s), '秒',
+                          cjk(64 * s, bold=True), ACCENT, anchor='ls')
         message = {'pending': '正在提交成绩，稍后显示全球排名', 'off': '开启「全球排名」，看看你超过了多少玩家'}.get(
             rank.get('phase'), rank.get('message') or '')
         if message:
             font = cjk(30 * s)
-            pill_width = min(width - 2 * margin, _text_width(draw, message, font) + 80 * s)
-            _rounded(draw, (centre - pill_width / 2, 620 * s, centre + pill_width / 2, 690 * s), 35 * s,
-                     fill=(31, 55, 51, 255), outline=(60, 100, 92, 255), width=2 * s)
-            draw.text((centre, 655 * s), message, font=font, fill=MUTED, anchor='mm')
+            pill_width = min(width - 2 * margin - 40 * s, _text_width(draw, message, font) + 88 * s)
+            glass.pill(canvas, (centre - pill_width / 2, 660 * s, centre + pill_width / 2, 738 * s), 39 * s)
+            draw = ImageDraw.Draw(canvas)
+            glass.text_shadow(draw, (centre, 699 * s), message, font, MUTED, anchor='mm')
 
-    # -- the numbers ---------------------------------------------------------------
+    # -- the numbers, one small glass tile each ------------------------------------------
     tiles = (('总用时', view['time'], ''), ('平均每颗', view['average'], '秒'),
              ('图标', view['balls'], '颗'), ('击球', view['shots'], '杆'))
-    tile_width = (width - 2 * margin) / 4
-    draw.line((margin, 940 * s, width - margin, 940 * s), fill=(48, 84, 76), width=2 * s)
+    gap = 14 * s
+    tile_width = (right - margin - gap * 3) / 4
     for index, (label, value, unit) in enumerate(tiles):
-        x = margin + index * tile_width
-        draw.text((x, 986 * s), label, font=cjk(27 * s), fill=MUTED)
-        font = _fit_font(draw, value, numerals, 42 * s, tile_width - 42 * s)
-        draw.text((x, 1080 * s), value, font=font, fill=TEXT, anchor='ls')
+        x0 = margin + index * (tile_width + gap)
+        glass.glass(canvas, (x0, 926 * s, x0 + tile_width, 1086 * s), 26 * s, blur=14 * s, shadow=30 * s,
+                    border=58)
+        draw = ImageDraw.Draw(canvas)
+        glass.text_shadow(draw, (x0 + 24 * s, 954 * s), label, cjk(25 * s), MUTED)
+        font = _fit_font(draw, value, numerals, 46 * s, tile_width - 96 * s)
+        baseline = 1048 * s
+        glass.text_shadow(draw, (x0 + 24 * s, baseline), value, font, TEXT, anchor='ls')
         if unit:
-            draw.text((x + 8 * s + _text_width(draw, value, font), 1080 * s), unit, font=cjk(24 * s),
-                      fill=MUTED, anchor='ls')
+            glass.text_shadow(draw, (x0 + 32 * s + _text_width(draw, value, font), baseline), unit,
+                              cjk(24 * s), MUTED, anchor='ls')
 
+    # -- footer -----------------------------------------------------------------------
+    draw = ImageDraw.Draw(canvas)
     if ranked:
         text = f'个人最佳  {rank["best_rank"]:,} 名'
-        draw.text((margin, 1186 * s), text, font=_fit_font(draw, text, cjk, 34 * s, 690 * s), fill=ACCENT_LIGHT, anchor='lm')
+        glass.text_shadow(draw, (margin + 6 * s, 1140 * s), text,
+                          _fit_font(draw, text, cjk, 32 * s, 690 * s), ACCENT_LIGHT, anchor='lm')
         if rank.get('new_best'):
-            font = cjk(30 * s, bold=True)
-            pill = _text_width(draw, '新纪录', font) + 56 * s
-            x1 = width - margin
-            stem_x = (x1 - pill) / s - 30
-            draw.line(((stem_x + 9) * s, 1205 * s, (stem_x - 5) * s, 1168 * s), fill=GOLD, width=2 * s)
-            for offset in (0, 12, 24):
-                y = 1200 - offset
-                x = stem_x + 7 - offset / 3
-                for side in (-1, 1):
-                    draw.polygon(((x * s, y * s), ((x + side * 12) * s, (y - 5) * s),
-                                  ((x + side * 14) * s, (y - 17) * s), ((x + side * 4) * s, (y - 11) * s)),
-                                 fill=GOLD)
-            _rounded(draw, (x1 - pill, 1156 * s, x1, 1216 * s), 30 * s, fill=GOLD + (255,))
-            draw.text((x1 - pill / 2, 1186 * s), '新纪录', font=font, fill=(40, 28, 8), anchor='mm')
-
-    # -- footer: where the game comes from ----------------------------------------------
-    draw.line((margin, 1262 * s, width - margin, 1262 * s), fill=(48, 84, 76, 255), width=2 * s)
+            font = cjk(28 * s, bold=True)
+            pill = _text_width(draw, '新纪录', font) + 60 * s
+            x1 = right
+            _rounded(ImageDraw.Draw(canvas), (x1 - pill, 1112 * s, x1, 1168 * s), 28 * s, fill=GOLD + (250,))
+            draw = ImageDraw.Draw(canvas)
+            draw.text((x1 - pill / 2, 1140 * s), '新纪录', font=font, fill=(40, 28, 8), anchor='mm')
+    draw.line((margin + 2 * s, 1214 * s, right - 2 * s, 1214 * s), fill=WHITE + (46,), width=2 * s)
     if credit:
-        draw.text((margin, 1296 * s), credit, font=numerals(28 * s), fill=ACCENT, anchor='lm')
+        glass.text_shadow(draw, (margin + 6 * s, 1256 * s), credit, numerals(28 * s), ACCENT_LIGHT, anchor='lm')
     if site:
-        draw.text((width - margin, 1296 * s), site, font=cjk(24 * s), fill=MUTED, anchor='rm')
+        glass.text_shadow(draw, (right - 6 * s, 1256 * s), site, cjk(24 * s), MUTED, anchor='rm')
 
     return canvas.convert('RGB').resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
 

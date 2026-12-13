@@ -395,9 +395,12 @@ class BilliardsOverlay:
         list_origin = win32gui.ClientToScreen(self.listview, (0, 0))
         parent_origin = win32gui.ClientToScreen(self.parent, (0, 0))
         self.log_environment(list_origin, parent_origin)
-        chosen = self.choose_icons(items)
+        rackable = [item for item in items if not self.is_self_shortcut(item)]
+        if len(rackable) != len(items):
+            diag.log(f'icons: skipped {len(items) - len(rackable)} self shortcut(s)')
+        chosen = self.choose_icons(rackable, total=len(items))
         self.real_count = len(chosen)
-        self.items = [items[index] for index, _ in chosen]
+        self.items = [rackable[index] for index, _ in chosen]
         self.rects = [[map_rect(rect, list_origin, parent_origin) for rect in pair] for _, pair in chosen]
         primary = next(m for m in self.monitor_state if m[4])
         self.primary_screen = primary[1]
@@ -431,10 +434,22 @@ class BilliardsOverlay:
             if exc.winerror != 1410:
                 raise
 
-    def choose_icons(self, items):
+    @staticmethod
+    def is_self_shortcut(item):
+        """True for the game's own desktop shortcut, which must never become a ball.
+
+        Racking the launcher would put an icon of the game itself on the table; the identity
+        is the Shell parsing name, so matching it keeps the rule independent of icon labels.
+        """
+        identity = str(item.get('id') or '').lower().replace('/', '\\')
+        return ('desktopiconbilliards' in identity or '桌面图标台球' in identity
+                or identity.endswith('\\icon pool.lnk') or identity.endswith('\\icon-pool.lnk'))
+
+    def choose_icons(self, items, total=None):
         """Find desktop icons with readable positions; artwork is checked before choosing balls.
 
-        Returns ``[(shell_index, (icon_rect, label_rect)), ...]`` in desktop order.
+        ``items`` is already free of the game's own shortcut. Returns
+        ``[(index, (icon_rect, label_rect)), ...]`` in desktop order, indexed into ``items``.
         """
         order = priority_order(items)
         chosen, skipped, position = [], [], 0
@@ -447,7 +462,7 @@ class BilliardsOverlay:
                 else:
                     chosen.append((index, pair))
         self.skipped = len(skipped)
-        diag.log(f'icons: shell={len(items)} listview={listview_count(self.listview)} '
+        diag.log(f'icons: shell={len(items) if total is None else total} listview={listview_count(self.listview)} '
                  f'chosen={len(chosen)} unreadable={skipped[:20]}')
         if not chosen:
             raise RuntimeError('没有获取到图标。请确认桌面上有可用图标，且桌面图标已显示。')

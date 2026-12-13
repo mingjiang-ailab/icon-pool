@@ -15,9 +15,9 @@ import win32api
 import win32con
 import win32gui
 
-from PIL import Image, ImageTk
+from PIL import Image, ImageDraw, ImageTk
 
-from . import card, diag
+from . import card, diag, glass
 from .release_notes import note_blocks
 
 BG = '#0e1a18'
@@ -38,6 +38,9 @@ KINDS = {
     'off': ('#25322f', '#2f3f3b', MUTED),
     'ghost': (BG, '#18302c', MUTED),
     'gold': (BG, '#18302c', GOLD),
+    'glass': ('#314b45', '#3d5c54', '#eef8f4'),
+    'glass_primary': ('#69ddb3', '#8beecd', '#0a201b'),
+    'glass_ghost': ('#23362f', '#2c463c', MUTED),
 }
 
 
@@ -106,8 +109,24 @@ def configure_styles(root):
     style.map('Dark.Vertical.TScrollbar', background=[('active', '#3a645b'), ('pressed', '#3a645b')])
 
 
+GLASS_KINDS = {
+    # kind -> (tint alpha, accent wash, label colour)
+    'primary': (22, (105, 221, 179), (10, 32, 27)),
+    'soft': (34, None, (240, 250, 246)),
+    'on': (30, (105, 221, 179), (188, 253, 227)),
+    'off': (18, None, (140, 160, 154)),
+    'ghost': (16, None, (190, 210, 203)),
+    'gold': (16, None, (246, 208, 145)),
+}
+
+
 class MainPanel:
-    """A draggable toolbar with functions above the current round and its actions."""
+    """A draggable toolbar drawn as frosted glass over a championship-hall photo.
+
+    The whole strip is one Pillow render: the photo behind it, one glass panel, then glass
+    pills with their labels baked in. Tk only supplies the canvas, the hit-testing and the
+    drag, so no widget ever paints an opaque rectangle over the glass.
+    """
 
     DEFAULT_LOOK = {
         'guide': {'text': '辅助线 开', 'kind': 'on'},
@@ -117,104 +136,265 @@ class MainPanel:
         'update': {'text': '检查更新', 'kind': 'ghost'},
     }
 
+    GROUPS = (
+        (('guide', '辅助线', 'toggle_guide', 'on'),
+         ('felt', '台面', 'toggle_felt', 'ghost'),
+         ('team', '选队', 'choose_team', 'ghost'),
+         ('key_balls', '关键球DIY', 'key_balls', 'ghost')),
+        (('rank', '排名', 'toggle_rank', 'off'),
+         ('leaderboard', '排行榜', 'leaderboard', 'soft')),
+        (('update', '检查更新', 'check_update', 'ghost'),
+         ('donate', '打赏', 'donate', 'gold')),
+    )
+
+    SUPERSAMPLE = 2
+
     def __init__(self, root, version, callbacks, credit=''):
         configure_styles(root)
         root.configure(bg=BG)
         root.overrideredirect(True)
         self.root = root
-        self.pills = {}
+        self.callbacks = callbacks
+        self.credit = credit
         self.look = {key: dict(value) for key, value in self.DEFAULT_LOOK.items()}
+        self.hover = None
+        self.rects = {}
+        self.drag_offset = None
+        self.pressed = None
+        self.photo = None
+        self._pending = None
+        self._layout = None
+        try:
+            self.scale = max(1., root.winfo_fpixels('1i') / 96)
+        except tk.TclError:
+            self.scale = 1.
         self.time_title = tk.StringVar(root, value='本局用时')
         self.time_value = tk.StringVar(root, value='00:00')
         self.count_title = tk.StringVar(root, value='图标入袋')
         self.count_value = tk.StringVar(root, value='—')
         self.remaining_title = tk.StringVar(root, value='剩余')
         self.remaining_value = tk.StringVar(root, value='—')
-        self.shell = tk.Frame(root, bg=BG, padx=10, pady=8)
-        self.shell.pack(fill='both', expand=True)
-        self.shell.columnconfigure(1, weight=1)
-        grip = tk.Label(self.shell, text='⋮⋮', font=(FONT, 11), fg=MUTED, bg=BG, cursor='fleur')
-        grip.grid(row=0, column=0, rowspan=3, padx=(0, 12), sticky='ns')
-        self._draggable(grip)
-        self._draggable(self.shell)
-        functions = tk.Frame(self.shell, bg=BG)
-        functions.grid(row=0, column=1, sticky='ew')
-        groups = []
-        for items in (
-                (('guide', '辅助线', 'toggle_guide', 'on'),
-                 ('felt', '台面', 'toggle_felt', 'ghost'),
-                 ('team', '选队', 'choose_team', 'ghost'),
-                 ('key_balls', '关键球DIY', 'key_balls', 'ghost')),
-                (('rank', '排名', 'toggle_rank', 'off'),
-                 ('leaderboard', '排行榜', 'leaderboard', 'soft')),
-                (('update', '检查更新', 'check_updates', 'ghost'),
-                 ('donate', '打赏', 'donate', 'gold'))):
-            group = tk.Frame(functions, bg=BG)
-            groups.append(group)
-            self._draggable(group)
-            for key, text, command, kind in items:
-                look = self.look.get(key, {})
-                pill = Pill(group, look.get('text', text), callbacks.get(command),
-                            look.get('kind', kind), padx=8, pady=4)
-                pill.set(enabled=look.get('enabled', True))
-                pill.pack(side='left', padx=(0, 4))
-                self.pills[key] = pill
-        if credit:
-            link = tk.Label(functions, text=credit, font=(FONT, 8), fg=MUTED, bg=BG, cursor='hand2')
-            link.bind('<ButtonRelease-1>', lambda event: callbacks['open_credit']())
-            groups.append(link)
-        root.update_idletasks()
-        monitor = win32api.MonitorFromPoint((root.winfo_rootx(), root.winfo_rooty()),
-                                           win32con.MONITOR_DEFAULTTONEAREST)
-        left, _, right, _ = win32api.GetMonitorInfo(monitor)['Work']
-        available = max(1, right - left - 64)
-        row = column = used = 0
-        for group in groups:
-            width = group.winfo_reqwidth() + 12
-            if used and used + width > available:
-                row, column, used = row + 1, 0, 0
-            group.grid(row=row, column=column, sticky='w', padx=(0, 12), pady=(0, 2))
-            column += 1
-            used += width
-        separator = tk.Frame(self.shell, bg='#263d36', height=1)
-        separator.grid(row=1, column=1, sticky='ew', pady=7)
-        stats = tk.Frame(self.shell, bg=BG)
-        stats.grid(row=2, column=1, sticky='ew')
-        self._draggable(stats)
-        for title, value in ((self.time_title, self.time_value), (self.count_title, self.count_value),
-                             (self.remaining_title, self.remaining_value)):
-            box = tk.Frame(stats, bg=BG)
-            box.pack(side='left', padx=(0, 14))
-            self._draggable(box)
-            for variable, color, font in ((title, MUTED, (FONT, 8)), (value, TEXT, (NUMBERS, 11))):
-                label = tk.Label(box, textvariable=variable, font=font, fg=color, bg=BG)
-                label.pack(side='left', padx=(0, 5))
-                self._draggable(label)
-        self.pills['quit'] = Pill(stats, '退出', callbacks['quit'], 'soft', padx=10, pady=4)
-        self.pills['quit'].pack(side='right')
-        self.pills['restart'] = Pill(stats, '重新开始', callbacks['restart'], 'primary', bold=True, padx=10, pady=4)
-        self.pills['restart'].pack(side='right', padx=(0, 8))
-        root.update_idletasks()
+        self.canvas = tk.Canvas(root, highlightthickness=0, bd=0, bg=BG, cursor='fleur')
+        self.canvas.pack()
+        self.canvas.bind('<Motion>', self._motion)
+        self.canvas.bind('<Leave>', lambda event: self._set_hover(None))
+        self.canvas.bind('<ButtonPress-1>', self._press)
+        self.canvas.bind('<B1-Motion>', self._drag_move)
+        self.canvas.bind('<ButtonRelease-1>', self._release)
+        for variable in (self.time_value, self.count_value, self.remaining_value):
+            variable.trace_add('write', lambda *args: self._schedule())
+        self._paint()
 
-    def _draggable(self, widget):
-        widget.bind('<ButtonPress-1>', self._drag_start)
-        widget.bind('<B1-Motion>', self._drag_move)
+    # -- geometry ----------------------------------------------------------------------
+    @property
+    def unit(self):
+        """One CSS-like pixel in render space (supersampled for anti-aliasing)."""
+        return self.scale * self.SUPERSAMPLE
 
-    def _drag_start(self, event):
-        self.drag_offset = (event.x_root - self.root.winfo_x(), event.y_root - self.root.winfo_y())
+    def px(self, value):
+        return int(round(value * self.unit))
+
+    def pt(self, size):
+        """A font size given in pt, as pixels in render space."""
+        return max(8, int(round(size * 1.3333 * self.unit)))
+
+    def fonts(self):
+        if getattr(self, '_fonts', None) is None:
+            self._fonts = {
+                'label': card.cjk(self.pt(10)),
+                'label_bold': card.cjk(self.pt(10), bold=True),
+                'tiny': card.cjk(self.pt(9)),
+                'number': card.numerals(self.pt(12)),
+                'grip': card.cjk(self.pt(11)),
+            }
+        return self._fonts
+
+    def _pill_text(self, key):
+        return self.look.get(key, {}).get('text') or next(
+            text for k, text, _, _ in (item for group in self.GROUPS for item in group) if k == key)
+
+    # -- painting ----------------------------------------------------------------------
+    def _schedule(self):
+        if self._pending is not None:
+            return
+        try:
+            self._pending = self.root.after(40, self._flush)
+        except tk.TclError:
+            self._pending = None
+
+    def _flush(self):
+        self._pending = None
+        try:
+            self._paint()
+        except tk.TclError:
+            pass
+
+    def _paint(self):
+        fonts = self.fonts()
+        draw_probe = ImageDraw.Draw(Image.new('RGBA', (8, 8)))
+        pad, grip_gap = self.px(12), self.px(14)
+        pill_h, pill_pad, pill_gap, group_gap = self.px(27), self.px(12), self.px(7), self.px(18)
+        row_gap, row_h = self.px(10), self.px(30)
+        grip_w = self.px(16)
+
+        rows = []
+        row_width = 0.
+        for group in self.GROUPS:
+            x = row_width
+            items = []
+            for key, _, command, kind in group:
+                text = self._pill_text(key)
+                enabled = self.look.get(key, {}).get('enabled', True)
+                pill_kind = self.look.get(key, {}).get('kind', kind)
+                font = fonts['label_bold'] if pill_kind == 'primary' else fonts['label']
+                width = draw_probe.textlength(text, font=font) + 2 * pill_pad
+                items.append({'key': key, 'text': text, 'command': command, 'kind': pill_kind,
+                              'enabled': enabled, 'font': font, 'w': width})
+                x += width + pill_gap
+            rows.append((x - pill_gap, items))
+            row_width = x - pill_gap + group_gap
+        row_width -= group_gap
+
+        credit_font = fonts['tiny']
+        credit_w = draw_probe.textlength(self.credit, font=credit_font) + self.px(14) if self.credit else 0
+        stats = ((self.time_title.get(), self.time_value.get()), (self.count_title.get(), self.count_value.get()),
+                 (self.remaining_title.get(), self.remaining_value.get()))
+        stat_widths = []
+        for title, value in stats:
+            width = (draw_probe.textlength(title, font=fonts['tiny']) + self.px(6)
+                     + draw_probe.textlength(value, font=fonts['number']))
+            stat_widths.append(width)
+        stats_width = sum(stat_widths) + self.px(16) * (len(stats) - 1)
+        button_font = fonts['label']
+        restart_w = draw_probe.textlength('重新开始', font=fonts['label_bold']) + 2 * pill_pad + self.px(4)
+        quit_w = draw_probe.textlength('退出', font=button_font) + 2 * pill_pad
+        actions_width = restart_w + quit_w + self.px(8)
+
+        content = row_width + self.px(16) + credit_w
+        body_width = max(content, stats_width + actions_width + self.px(24))
+        width = int(pad + grip_w + grip_gap + body_width + pad)
+        height = int(pad + pill_h + row_gap + self.px(1) + row_gap + row_h + pad)
+
+        k = self.SUPERSAMPLE
+        base = glass.vignette(glass.backdrop((width, height), darken=.34, blur=1.6,
+                                             centering=(.5, .12)), .18)
+        glass.glass(base, (0, 0, width, height), self.px(14), blur=self.px(8), border=96, shadow=0,
+                    tint=(255, 255, 255, 20))
+        draw = ImageDraw.Draw(base)
+
+        # grip dots on the left, the only drag handle that also reads as part of the glass
+        for index in range(3):
+            cy = height / 2 - self.px(9) + index * self.px(9)
+            draw.ellipse((pad + self.px(2), cy - self.px(1.5), pad + self.px(5), cy + self.px(1.5)),
+                         fill=(236, 248, 243, 120))
+
+        left = pad + grip_w + grip_gap
+        top = pad
+        self.rects = {}
+        x = left
+        for item in (item for _, items in rows for item in items):
+            box = (x, top, x + item['w'], top + pill_h)
+            self._draw_pill(base, box, item)
+            self.rects[item['key']] = (box, item['command'], item['enabled'])
+            x += item['w'] + pill_gap
+        if self.credit:
+            draw = ImageDraw.Draw(base)
+            draw.text((left + body_width - self.px(2), pad + pill_h / 2), self.credit, font=credit_font,
+                      fill=(210, 226, 220, 190), anchor='rm')
+
+        line_y = pad + pill_h + row_gap
+        draw.line((left, line_y, left + body_width, line_y), fill=(255, 255, 255, 46), width=max(1, int(self.unit)))
+
+        stats_top = line_y + row_gap
+        x = left
+        for index, ((title, value), width_) in enumerate(zip(stats, stat_widths)):
+            draw.text((x, stats_top + row_h / 2), title, font=fonts['tiny'], fill=(150, 172, 165, 235), anchor='lm')
+            x += int(draw_probe.textlength(title, font=fonts['tiny'])) + self.px(6)
+            draw.text((x, stats_top + row_h / 2), value, font=fonts['number'], fill=(240, 250, 246, 255), anchor='lm')
+            x += stat_widths[index] - (int(draw_probe.textlength(title, font=fonts['tiny'])) + self.px(6))
+            x += self.px(16)
+        actions_left = left + body_width - actions_width
+        quit_box = (actions_left + restart_w + self.px(8), stats_top, left + body_width, stats_top + self.px(28))
+        restart_box = (actions_left, stats_top, actions_left + restart_w, stats_top + self.px(28))
+        self._draw_pill(base, restart_box, {'key': 'restart', 'text': '重新开始', 'kind': 'primary',
+                                            'enabled': True, 'font': fonts['label_bold']})
+        self._draw_pill(base, quit_box, {'key': 'quit', 'text': '退出', 'kind': 'soft',
+                                         'enabled': True, 'font': button_font})
+        self.rects['restart'] = (restart_box, self.callbacks.get('restart'), True)
+        self.rects['quit'] = (quit_box, self.callbacks.get('quit'), True)
+
+        final = base.resize((max(1, width // k), max(1, height // k)), Image.Resampling.LANCZOS)
+        self._layout = (width / k, height / k)
+        self.photo = ImageTk.PhotoImage(final, master=self.root)
+        self.canvas.configure(width=final.width, height=final.height)
+        self.canvas.delete('all')
+        self.canvas.create_image(0, 0, image=self.photo, anchor='nw')
+
+    def _draw_pill(self, base, box, item):
+        hover = item['key'] == self.hover and item['enabled']
+        tint, accent, colour = GLASS_KINDS.get(item['kind'], GLASS_KINDS['soft'])
+        if not item['enabled']:
+            tint, accent, colour = 8, None, (110, 130, 124)
+        elif hover:
+            tint = min(60, tint + 18)
+        x0, y0, x1, y1 = box
+        radius = self.px((y1 - y0) / (2 * self.unit))
+        glass.pill(base, box, radius, tint=(255, 255, 255, tint),
+                   border=110 if item['enabled'] else 70, blur=self.px(6), accent=accent)
+        draw = ImageDraw.Draw(base)
+        draw.text(((x0 + x1) / 2, (y0 + y1) / 2), item['text'], font=item['font'], fill=colour + (255,),
+                  anchor='mm')
+
+    # -- pointer -----------------------------------------------------------------------
+    def _hit(self, x, y):
+        for key, (box, command, enabled) in self.rects.items():
+            if box[0] <= x <= box[2] and box[1] <= y <= box[3]:
+                return key
+        return None
+
+    def _point(self, event):
+        k = self.SUPERSAMPLE
+        return event.x * k, event.y * k
+
+    def _set_hover(self, key):
+        if key == self.hover:
+            return
+        self.hover = key
+        self.canvas.configure(cursor='hand2' if key else 'fleur')
+        self._paint()
+
+    def _motion(self, event):
+        key = self._hit(*self._point(event))
+        enabled = key is not None and self.rects[key][2]
+        self._set_hover(key if enabled else None)
+
+    def _press(self, event):
+        x, y = self._point(event)
+        self.pressed = self._hit(x, y)
+        if self.pressed is None:
+            self.drag_offset = (event.x_root - self.root.winfo_x(), event.y_root - self.root.winfo_y())
 
     def _drag_move(self, event):
-        x, y = self.drag_offset
-        self.root.geometry(f'+{event.x_root - x}+{event.y_root - y}')
+        if self.drag_offset is not None:
+            ox, oy = self.drag_offset
+            self.root.geometry(f'+{event.x_root - ox}+{event.y_root - oy}')
 
+    def _release(self, event):
+        key = self._hit(*self._point(event))
+        if self.pressed is not None and key == self.pressed:
+            box, command, enabled = self.rects[self.pressed]
+            if enabled and command:
+                command()
+        self.pressed = None
+        self.drag_offset = None
+
+    # -- state -------------------------------------------------------------------------
     def set_look(self, key, text=None, kind=None, enabled=None):
         look = self.look.setdefault(key, {})
         for name, value in (('text', text), ('kind', kind), ('enabled', enabled)):
             if value is not None:
                 look[name] = value
-        pill = self.pills.get(key)
-        if pill is not None and pill.winfo_exists():
-            pill.set(text, kind, enabled)
+        self._paint()
 
     def is_enabled(self, key):
         return self.look.get(key, {}).get('enabled', True)
@@ -258,21 +438,26 @@ class ResultDialog:
         top.iconbitmap(str(card.LOGO.with_suffix('.ico')))
         shell = tk.Frame(top, bg=BG)
         shell.pack(fill='both', expand=True)
+        self.shell = shell
+        self.backdrop_photo = None
+        self.backdrop = tk.Label(shell, bd=0, bg=BG)
+        self.backdrop.place(x=0, y=0, relwidth=1, relheight=1)
+        self.backdrop.lower()
 
         self.photo = ImageTk.PhotoImage(Image.new('RGB', self.PREVIEW, CARD), master=top)
         self.preview = tk.Label(shell, image=self.photo, bg=BG, bd=0)
         self.preview.pack()
 
         if callbacks.get('leaderboard'):
-            Pill(shell, '查看排行榜  ›', callbacks['leaderboard'], 'ghost', pady=8).pack(fill='x')
+            Pill(shell, '查看排行榜  ›', callbacks['leaderboard'], 'glass_ghost', pady=8).pack(fill='x')
 
         share = tk.Frame(shell, bg=BG, padx=12, pady=12)
         share.pack(fill='x')
         for column, (text, command, kind) in enumerate((
-                ('保存图片', self.save, 'soft'), ('复制图片', self.copy, 'soft'),
-                ('再来一局', callbacks['again'], 'primary'))):
+                ('保存图片', self.save, 'glass'), ('复制图片', self.copy, 'glass'),
+                ('再来一局', callbacks['again'], 'glass_primary'))):
             share.columnconfigure(column, weight=1, uniform='actions')
-            Pill(share, text, command, kind, bold=kind == 'primary', padx=8, pady=11).grid(
+            Pill(share, text, command, kind, bold=kind.endswith('primary'), padx=8, pady=11).grid(
                 row=0, column=column, sticky='ew', padx=(0 if column == 0 else 6, 0 if column == 2 else 6))
         status = self.status = tk.Frame(shell, bg=BG, height=30)
         status.pack_propagate(False)
@@ -282,7 +467,7 @@ class ResultDialog:
         self.feedback.pack(side='left', fill='x', expand=True)
         self.feedback.bind('<ButtonRelease-1>', lambda event: self.open_folder())
 
-        self.offer = Pill(status, '开启全球排名', callbacks['enable_rank'], 'ghost', padx=0, pady=0)
+        self.offer = Pill(status, '开启全球排名', callbacks['enable_rank'], 'glass', padx=6, pady=2)
         top.bind('<Escape>', lambda event: self.close())
         top.protocol('WM_DELETE_WINDOW', self.close)
         top.update_idletasks()
@@ -310,9 +495,18 @@ class ResultDialog:
         self.preview.configure(image=self.photo)
         top.update_idletasks()
         width, height = top.winfo_reqwidth() + border_w, top.winfo_reqheight() + border_h
+        self._paint_backdrop(width, height)
         x = left + max(0, (right - left - width) // 2)
         y = upper + max(0, (bottom - upper - height) // 2)
         top.geometry(f'+{x}+{y}')
+
+    def _paint_backdrop(self, width, height):
+        """The window behind the card: the same arena photo under a glass panel."""
+        size = (max(1, int(width)), max(1, int(height)))
+        image = glass.vignette(glass.backdrop(size, darken=.42, blur=2.0, centering=(.5, .40)), .22)
+        glass.glass(image, (0, 0, size[0], size[1]), 0, blur=6, border=94, shadow=0, tint=(255, 255, 255, 18))
+        self.backdrop_photo = ImageTk.PhotoImage(image.convert('RGB'), master=self.top)
+        self.backdrop.configure(image=self.backdrop_photo)
 
     def alive(self):
         return self.top is not None and self.top.winfo_exists()

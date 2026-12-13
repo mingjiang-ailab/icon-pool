@@ -85,6 +85,7 @@ a = Analysis(
        if os.path.basename(path).lower().startswith(('pythoncom', 'pywintypes'))],
     datas=[(icon_path, 'assets'), (os.path.join(base_dir, 'assets', 'donation.jpg'), 'assets'),
            (os.path.join(base_dir, 'assets', 'desktop-icon-billiards.png'), 'assets'),
+        (os.path.join(base_dir, 'assets', 'arena.jpg'), 'assets'),
            # Recorded sound samples (the cue strike) are played at runtime.
            (os.path.join(base_dir, 'assets', '*.wav'), 'assets'),
            # The two AI rosters drawn as balls in the rack.
