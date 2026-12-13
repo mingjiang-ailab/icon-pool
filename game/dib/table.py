@@ -16,9 +16,6 @@ EXIT_SECONDS = .62
 # Icons are drawn and simulated at 70% of the layout pitch: the rack looks airier
 # and the cloth reads as larger without moving any icon off the desktop grid.
 BALL_SCALE = .70
-# Sinking the black 8 before the last object ball is a foul: the ball goes back
-# to its rack spot and the round is charged 30 extra seconds.
-EIGHT_PENALTY_MS = 30_000
 MIN_SHOT_CHARGE = 0.
 RAIL_REBOUND = .88
 BALL_IMPULSE = .96
@@ -124,13 +121,12 @@ class BilliardsMotion:
                    for index in range(len(self.icons)) if index != self.eight_slot)
 
     def _black_eight_foul(self, body):
-        """Respawn the black 8 on its rack spot and add the 30 s penalty."""
+        """Respawn the black 8 on its rack spot. No time penalty: the clock keeps running."""
         x, y = self.start_positions[self.eight_slot]
         body.x, body.y = x, y
         body.vx = body.vy = body.impact = body.angle = 0.
-        self.penalty_ms += EIGHT_PENALTY_MS
         self.eight_fouls += 1
-        self.foul_notice = '黑8提前入袋 · 已摆回原位 · 加罚 30 秒'
+        self.foul_notice = '黑8提前入袋 · 已摆回原位'
         self.foul_notice_at = self.clock
         self._sound('rail', .35)
         self._sound('cue', .5)
@@ -144,8 +140,6 @@ class BilliardsMotion:
         self.white_sunk = False
         self.exits = {}
         self.sounds = []
-        # A foul on the black 8 adds 30 s per occurrence to the ranked time.
-        self.penalty_ms = 0
         self.eight_fouls = 0
         self.foul_notice = ''
         self.start_positions = list(self.rack)
@@ -196,11 +190,11 @@ class BilliardsMotion:
 
     @property
     def play_ms(self):
-        """Whole milliseconds since the first shot, including black-8 foul time."""
+        """Whole milliseconds since the first shot."""
         if self.first_shot_at is None:
             return 0
         end = self.finished_at if self.finished_at is not None else self.clock
-        return max(0, round((end - self.first_shot_at) * 1000)) + self.penalty_ms
+        return max(0, round((end - self.first_shot_at) * 1000))
 
     @property
     def round_seconds(self):

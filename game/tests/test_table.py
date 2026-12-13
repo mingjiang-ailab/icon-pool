@@ -471,3 +471,18 @@ class BilliardsMotionTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+    def test_an_early_black_eight_is_respawned_without_a_time_penalty(self):
+        game = BilliardsMotion((0, 0, 1600, 1000), [(64, 64)] * 15)
+        game.step(.01, 1.)
+        game.shoot(0, 1.5)
+        game.clock = 11.
+        start = game.start_positions[game.eight_slot]
+        body = game.icons[game.eight_slot]
+        body.x, body.y, body.vx = start[0] + 300, start[1] + 120, 40.
+        game._black_eight_foul(body)
+        self.assertEqual((body.x, body.y, body.vx), (start[0], start[1], 0.))
+        self.assertEqual(game.eight_fouls, 1)
+        self.assertIn('摆回原位', game.foul_notice)
+        self.assertNotIn('罚', game.foul_notice)
+        self.assertEqual(game.play_ms, 10_000)   # clock keeps running, nothing added

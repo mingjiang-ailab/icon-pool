@@ -294,6 +294,7 @@ class ControllerTests(unittest.TestCase):
         self.assertTrue(wait_until(check), self.rank.status)
 
     def test_nothing_happens_while_ranking_is_off(self):
+        self.rank.set_enabled(False)
         play_round(self.game)
         self.rank.observe(self.game)
         time.sleep(.1)
@@ -428,6 +429,7 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(self.api.names()[0], 'register')
 
     def test_view_follows_the_round_for_the_result_dialog(self):
+        self.rank.set_enabled(False)
         self.assertEqual(self.rank.view(self.game), {'phase': 'off'})
         self.assertEqual(RankController(None, None).view(self.game), {'phase': 'unavailable'})
         self.rank.set_enabled(True)
@@ -467,12 +469,12 @@ class ControllerTests(unittest.TestCase):
         fresh.observe(crowded)
         self.assertEqual(fresh.view(crowded)['phase'], 'skipped')
 
-    def test_the_player_is_asked_once_and_can_decline(self):
-        self.assertTrue(self.rank.needs_prompt)
-        self.rank.mark_prompted()
-        self.assertFalse(self.rank.needs_prompt)
-        self.assertFalse(self.rank.enabled)  # asking never enables anything by itself
-        self.assertFalse(RankSettings(self.settings.path).get('enabled'))
+    def test_ranking_is_on_by_default_and_can_be_declined(self):
+        self.assertFalse(self.rank.needs_prompt)     # never asked, like the original build
+        self.assertTrue(self.rank.enabled)           # every round counts unless switched off
+        self.rank.set_enabled(False)
+        self.assertFalse(self.rank.enabled)
+        self.assertIs(RankSettings(self.settings.path).get('enabled'), False)
         self.assertTrue(RankSettings(self.settings.path).get('prompted'))
 
     def test_enabling_by_hand_also_counts_as_asked(self):

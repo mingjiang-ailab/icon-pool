@@ -259,12 +259,14 @@ class RankController:
 
     @property
     def enabled(self):
-        return self.available and bool(self.settings.get('enabled'))
+        # Opt-out, not opt-in: like the original build, every round is submitted to the
+        # global ranking unless the player has explicitly switched it off.
+        return self.available and self.settings.get('enabled', True) is not False
 
     @property
     def needs_prompt(self):
-        """True until the player has been asked once whether to join the ranking."""
-        return self.available and not self.settings.get('prompted')
+        """Never asked: ranking is on by default and toggled from the toolbar."""
+        return False
 
     def mark_prompted(self):
         self.settings.update(prompted=True)
