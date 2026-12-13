@@ -5,7 +5,7 @@ description: Icon Pool v1.0 —— 把 Windows 桌面图标池变成台球桌的
 
 # Icon Pool v1.0 · 桌面图标台球
 
-Windows 10/11 x64 的桌面小游戏：桌面图标池变成台球，白球瞄准蓄力击球，图标滚动、碰撞、进袋，退出后桌面恢复原样。技术栈 Python + tkinter 覆盖层 + pywin32 Shell COM + PyInstaller 单文件打包。仓库根目录的 `game/` 是完整可构建源码（当前 0.4.3，球径按 70% 绘制、球面与碰撞圆同径，所有球体统一 3D 球面光影）。
+Windows 10/11 x64 的桌面小游戏：桌面图标池变成台球，白球瞄准蓄力击球，图标滚动、碰撞、进袋，退出后桌面恢复原样。技术栈 Python + tkinter 覆盖层 + pywin32 Shell COM + PyInstaller 单文件打包。仓库根目录的 `game/` 是完整可构建源码（当前 0.4.4，球径按 70% 绘制、球面与碰撞圆同径，所有球体统一 3D 球面光影，球缘为拟态玻璃：半透明边加折射亮环，无黑色描边，黑 8 是黑色玻璃球）。
 
 ## 先确认环境
 
@@ -26,6 +26,8 @@ Windows 10/11 x64 的桌面小游戏：桌面图标池变成台球，白球瞄�
 7. 安装脚本同时重建桌面快捷方式与开始菜单项，快捷方式目标指向 `%LOCALAPPDATA%\Programs\DesktopIconBilliards\DesktopIconBilliards.exe`，图标取自 exe 内嵌 ico（深绿台呢 + 黑 8 号球海报风格）。
 
 球面光影统一走 `dib/art.py` 的 `sphere_shade()`：队伍球、桌面图标球、白球与黑 8 的 DIY 照片都用同一套漫反射 + 高光 + 轮廓光，换图不会变成贴纸。`circle_ball()` 只是它的别名。
+
+球缘走拟态玻璃而非描边：`_shade_maps()` 同时产出 multiply / add / alpha 三张图，alpha 从 r=0.90 起渐降到 0.60 做出透光边，add 在 r≈0.90 叠一圈窄折射亮环（右下更强）。不再有 `outline` 参数。黑 8 用深色面色 `(23,23,26)` 走同一套光影，只在中心留 40% 球径的白色「8」徽标；DIY 球面由 `dib/teams.py` 的 `face_texture()` 满幅圆形裁切，不烘黑底圈与白内圈。
 
 球面大小与碰撞半径由 `game/dib/table.py` 的 `BALL_SCALE` 控制（默认 `.70`）：`radius` 决定碰撞，`tile` 固定取 `radius * 2`，两者绑在一起才能“看着贴上、实际也贴上”。
 

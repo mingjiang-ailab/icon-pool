@@ -95,25 +95,23 @@ def team_roster(key):
 
 
 def face_texture(crop, kind='cue', side=ICON_SIDE):
-    """Bake a cropped photo into a ball face: circular mask plus the proper rim."""
+    """Bake a cropped photo into a ball face: full-bleed circle, no drawn ring.
+
+    The glass rim and the lighting come from ``art.sphere_shade`` when the ball is
+    drawn, so a DIY face never carries a black ring of its own; the black 8 is a
+    black glass ball, not a black hoop around a picture.
+    """
     side = max(64, int(side))
-    if kind == 'eight':
-        base, rim = (20, 20, 22, 255), (238, 240, 242, 255)
-    else:
-        base, rim = (247, 250, 251, 255), (150, 170, 184, 255)
+    circle = Image.new('L', (side * 3, side * 3), 0)
+    ImageDraw.Draw(circle).ellipse((-1, -1, side * 3, side * 3), fill=255)
+    mask = circle.resize((side, side), Image.Resampling.LANCZOS)
+    face = crop.convert('RGBA').resize((side, side), Image.Resampling.LANCZOS)
+    face.putalpha(mask)
     ball = Image.new('RGBA', (side, side), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(ball)
-    draw.ellipse((0, 0, side - 1, side - 1), fill=base, outline=rim, width=max(2, side // 64))
-    inset = round(side * .13)
-    inner = side - inset * 2
-    circle = Image.new('L', (inner, inner), 0)
-    ImageDraw.Draw(circle).ellipse((0, 0, inner - 1, inner - 1), fill=255)
-    face = crop.convert('RGBA').resize((inner, inner), Image.Resampling.LANCZOS)
-    face.putalpha(circle)
-    ball.alpha_composite(face, (inset, inset))
+    ball.alpha_composite(face)
     if kind == 'eight':
-        badge = max(18, round(side * .20))
-        bx, by = (side - badge) // 2, round(side * .045)
+        badge = max(16, round(side * .32))
+        bx, by = (side - badge) // 2, (side - badge) // 2
         draw = ImageDraw.Draw(ball)
         draw.ellipse((bx, by, bx + badge, by + badge), fill=(248, 250, 251, 255))
         try:

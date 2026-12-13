@@ -11,7 +11,7 @@ _SHADE_MAPS = {}
 
 
 def _shade_maps(side):
-    """Multiply/add maps that turn any flat picture into a lit sphere (cached per side)."""
+    """Multiply/add/alpha maps that turn any flat picture into a glassy sphere (cached)."""
     cached = _SHADE_MAPS.get(side)
     if cached:
         return cached
@@ -21,41 +21,52 @@ def _shade_maps(side):
     lx, ly, lz = (component / norm for component in light)
     multiply = Image.new('L', (work, work), 0)
     additive = Image.new('L', (work, work), 0)
-    multiply_pixels, additive_pixels = multiply.load(), additive.load()
+    alpha = Image.new('L', (work, work), 0)
+    multiply_pixels, additive_pixels, alpha_pixels = multiply.load(), additive.load(), alpha.load()
     center = (work - 1) / 2
     radius = work / 2
     for py in range(work):
         y = (py - center) / radius
         for px in range(work):
             x = (px - center) / radius
-            z2 = 1 - x * x - y * y
-            if z2 <= 0:
-                continue  # outside the disc: the circle mask decides the alpha
-            z = math.sqrt(z2)
+            r = math.hypot(x, y)
+            if r > 1:
+                continue  # outside the disc (the circle mask already zeroes it)
+            z = math.sqrt(max(0., 1 - x * x - y * y))
             diffuse = max(0., x * lx + y * ly + z * lz)
-            # Ambient plus diffuse, then a hard fall-off at the rim so the face
-            # rounds towards the silhouette instead of reading as a sticker.
-            value = .38 + .74 * diffuse
-            edge = max(0., (math.hypot(x, y) - .74) / .26)
-            value *= 1 - .58 * edge * edge
+            # Gentle body shading: enough to read as a sphere, no dark rim (glass).
+            value = .40 + .76 * diffuse
+            edge = max(0., (r - .78) / .22)
+            value *= 1 - .28 * edge * edge
             specular = math.exp(-(((x + .36) ** 2 + (y + .43) ** 2)) / .022)
-            rim = math.exp(-(((x - .40) ** 2 + (y - .60) ** 2)) / .055)
+            # Light travelling through the rim: a bright, thin band that is strongest
+            # at the lower right, plus a soft bounce at the upper left.
+            band = math.exp(-((r - .90) ** 2) / .0011)
+            channel = .55 + .45 * max(0., x * .55 + y * .70 + .25)
+            glass = .46 * band * channel + .16 * band * max(0., -x - y)
             multiply_pixels[px, py] = max(0, min(255, round(255 * value)))
-            additive_pixels[px, py] = max(0, min(255, round(255 * (.92 * specular + .30 * rim))))
+            additive_pixels[px, py] = max(0, min(255, round(255 * (.95 * specular + glass))))
+            # The outer 10% fades to translucent, so the ball reads as glass instead of
+            # a hard-edged sticker; the silhouette itself stays perfectly round.
+            fade = 0. if r <= .90 else min(1., (r - .90) / .10) ** 1.25
+            alpha_pixels[px, py] = max(0, min(255, round(255 * (1 - .40 * fade))))
     multiply = multiply.resize((side, side), Image.Resampling.BICUBIC)
     additive = additive.resize((side, side), Image.Resampling.BICUBIC)
+    alpha = alpha.resize((side, side), Image.Resampling.BICUBIC)
     maps = (Image.merge('RGB', (multiply, multiply, multiply)),
-            Image.merge('RGB', (additive, additive, additive)))
+            Image.merge('RGB', (additive, additive, additive)),
+            alpha)
     _SHADE_MAPS[side] = maps
     return maps
 
 
-def sphere_shade(image, side=None, outline=(9, 18, 16, 170)):
-    """Wrap a picture into a shaded billiard ball.
+def sphere_shade(image, side=None):
+    """Wrap a picture into a glassy billiard ball.
 
     Everything that ends up on the cloth goes through here: the roster balls, the
-    desktop-icon balls and the DIY faces of the cue and the black 8, so a photo and
-    a stock icon share the same lighting, specular dot and dark rim.
+    desktop-icon balls and the DIY faces of the cue and the black 8. The silhouette
+    is a clean circle with no drawn outline: the rim is a translucent glass band lit
+    by refracted light, so a black 8 stays black glass rather than a black ring.
     """
     source = image.convert('RGBA')
     side = int(side or max(24, min(256, max(source.size))))
@@ -76,16 +87,11 @@ def sphere_shade(image, side=None, outline=(9, 18, 16, 170)):
         solid.alpha_composite(picture)
         picture = solid
     square.alpha_composite(picture, ((side - picture.width) // 2, (side - picture.height) // 2))
-    multiply, additive = _shade_maps(side)
+    multiply, additive, glass_alpha = _shade_maps(side)
     body = ImageChops.multiply(square.convert('RGB'), multiply)
     body = ImageChops.add(body, additive)
     ball = body.convert('RGBA')
-    ball.putalpha(circle)
-    if outline:
-        ring = Image.new('RGBA', (side, side), (0, 0, 0, 0))
-        ImageDraw.Draw(ring).ellipse((0, 0, side - 1, side - 1), outline=outline,
-                                     width=max(1, round(side / 40)))
-        ball.alpha_composite(ring)
+    ball.putalpha(ImageChops.multiply(circle, glass_alpha))
     return ball
 
 
@@ -340,65 +346,32 @@ def guide_art(lines, circles=(), luma=None):
 
 
 def white_art(radius, shaded=False, texture=None):
-    """Draw the cue ball, optionally shaded as a lit sphere."""
+    """Draw the cue ball as a glass sphere, optionally with a DIY photo face."""
     side = max(3, math.ceil(radius * 2) + 4)
     if texture is not None:
         return sphere_shade(texture, side)
-    frame = Image.new('RGBA', (side * 3, side * 3))
-    if shaded:
-        center = (side * 3 - 1) / 2
-        r = max(1, radius * 3)
-        pixels = []
-        for py in range(side * 3):
-            y = (py - center) / r
-            for px in range(side * 3):
-                x = (px - center) / r
-                z2 = 1 - x * x - y * y
-                if z2 < 0:
-                    pixels.append((0, 0, 0, 0))
-                    continue
-                z = math.sqrt(z2)
-                light = max(0, -.46 * x - .49 * y + .74 * z)
-                shine = math.exp(-((x + .34) ** 2 + (y + .40) ** 2) / .038)
-                value = min(255, round(157 + 96 * light + 32 * shine))
-                pixels.append((value, min(255, value + 4), min(255, value + 9), 255))
-        frame.putdata(pixels)
-        return frame.resize((side, side), Image.Resampling.LANCZOS)
-    draw = ImageDraw.Draw(frame)
-    draw.ellipse((5, 5, side * 3 - 6, side * 3 - 6), fill=(246, 249, 250, 255), outline=(134, 155, 169, 255), width=3)
-    draw.ellipse((side * .65, side * .55, side * 1.15, side * 1.05), fill=(255, 255, 255, 255))
-    return frame.resize((side, side), Image.Resampling.LANCZOS)
+    face = Image.new('RGBA', (side, side), (246, 249, 250, 255))
+    return sphere_shade(face, side)
 
 
 def eight_art(radius, texture=None):
-    """Draw the black 8 ball, optionally with a photo face baked into a texture."""
+    """Draw the black 8 as black glass: no drawn ring, only the glass rim light."""
     side = max(3, math.ceil(radius * 2) + 4)
-    if texture is None:
-        frame = Image.new('RGBA', (side * 3, side * 3))
-        draw = ImageDraw.Draw(frame)
-        box = (6, 6, side * 3 - 7, side * 3 - 7)
-        draw.ellipse(box, fill=(21, 21, 23, 255), outline=(12, 12, 13, 255), width=3)
-        # Rim light along the upper-left edge and a gloss dot, matching white_art.
-        draw.arc(box, 186, 288, fill=(96, 104, 112, 255), width=max(2, side // 14))
-        badge = max(6, round(side * .80))
-        bx = (side * 3 - badge) // 2
-        by = (side * 3 - badge) // 2
-        draw.ellipse((bx, by, bx + badge, by + badge), fill=(247, 249, 250, 255))
+    if texture is not None:
+        return sphere_shade(texture, side)
+    face = Image.new('RGBA', (side, side), (23, 23, 26, 255))
+    draw = ImageDraw.Draw(face)
+    badge = max(6, round(side * .40))
+    bx, by = (side - badge) // 2, (side - badge) // 2
+    draw.ellipse((bx, by, bx + badge, by + badge), fill=(246, 248, 250, 255))
+    font = None
+    try:
+        font = ImageFont.truetype('arialbd.ttf', max(6, round(badge * .74)))
+    except Exception:
         font = None
-        try:
-            from PIL import ImageFont
-            font = ImageFont.truetype('arialbd.ttf', max(6, round(badge * .74)))
-        except Exception:
-            font = None
-        draw.text((bx + badge / 2, by + badge / 2 + badge * .03), '8', fill=(18, 18, 20, 255),
-                  anchor='mm', font=font)
-        shine = max(3, side // 10)
-        draw.ellipse((side * 3 * .24, side * 3 * .16, side * 3 * .24 + shine, side * 3 * .16 + shine),
-                     fill=(255, 255, 255, 60))
-        return frame.resize((side, side), Image.Resampling.LANCZOS)
-    # A DIY face rides on the same sphere shading as every other ball, so a photo
-    # keeps its roundness, gloss and rim instead of looking pasted on.
-    return sphere_shade(texture, side)
+    draw.text((bx + badge / 2, by + badge / 2 + badge * .03), '8', fill=(18, 18, 20, 255),
+              anchor='mm', font=font)
+    return sphere_shade(face, side)
 
 
 def pocket_particles(frame, index, fade):
