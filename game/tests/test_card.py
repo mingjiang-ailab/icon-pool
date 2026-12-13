@@ -54,11 +54,12 @@ class RenderTests(unittest.TestCase):
 
     def test_a_huge_rank_still_fits_inside_the_card(self):
         image = render(view(phase='ok', rank=12_345_678, percentile=50, best_rank=1, new_best=False))
-        # Nothing but the background may touch the extreme left and right columns around the hero.
+        # Nothing but the bare backdrop may touch the extreme left and right columns around the hero.
+        backdrop = card.stage((1080, 1350)).convert('RGB')
         for x in (0, 1079):
             for y in range(380, 660, 40):
-                r, g, b = image.getpixel((x, y))
-                self.assertLess(max(r, g, b), 120)
+                here, bare = image.getpixel((x, y)), backdrop.getpixel((x, y))
+                self.assertLess(max(abs(a - b) for a, b in zip(here, bare)), 26)
 
     def test_tiers_change_the_look(self):
         low = render(view(phase='ok', rank=900, percentile=20, best_rank=900, new_best=False))
@@ -68,10 +69,12 @@ class RenderTests(unittest.TestCase):
     def test_the_tier_badge_is_translucent_not_a_solid_slab(self):
         image = render(ok())  # percentile 87 -> 大师, purple
         _, colour = card.tier_for(87)
-        # A point inside the badge, left of the text: tinted, but far darker than the solid colour.
+        # A point inside the badge, left of the text: tinted like the tier, but washed out by the glass.
         r, g, b = image.getpixel((470, 277))
-        self.assertLess(r + g + b, (sum(colour)) * .75)
-        self.assertGreater(r + g + b, 3 * 40)
+        self.assertGreater(r + g + b, sum(colour))
+        self.assertLess(min(r, g, b), 240)
+        self.assertEqual(max(range(3), key=(r, g, b).__getitem__),
+                         max(range(3), key=colour.__getitem__))
 
     def test_credit_and_site_are_drawn_in_the_footer(self):
         with_credit = render(ok())

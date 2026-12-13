@@ -19,7 +19,7 @@ import win32gui
 
 from PIL import Image, ImageDraw, ImageFilter, ImageTk
 
-from . import card, diag, fx, glass, layer
+from . import card, diag, fx, glass, layer, liquid
 from .release_notes import note_blocks
 
 BG = '#0e1a18'
@@ -29,6 +29,7 @@ MUTED = '#8aa69e'
 ACCENT = '#69ddb3'
 WARN = '#f2b880'
 GOLD = '#f2ca87'
+WINDOW_BG = '#e8eefb'
 FONT = 'Microsoft YaHei UI'
 NUMBERS = 'Segoe UI Semibold'
 
@@ -40,9 +41,10 @@ KINDS = {
     'off': ('#25322f', '#2f3f3b', MUTED),
     'ghost': (BG, '#18302c', MUTED),
     'gold': (BG, '#18302c', GOLD),
-    'glass': ('#314b45', '#3d5c54', '#eef8f4'),
-    'glass_primary': ('#69ddb3', '#8beecd', '#0a201b'),
-    'glass_ghost': ('#23362f', '#2c463c', MUTED),
+    # light "liquid" pills: white glass on the pale result window, blue for the main action
+    'glass': ('#eef3fd', '#ffffff', '#1a1e26'),
+    'glass_primary': ('#2f7cff', '#5a9bff', '#ffffff'),
+    'glass_ghost': ('#e4eaf6', '#f1f6ff', '#3b4557'),
 }
 
 
@@ -325,18 +327,18 @@ class MainPanel:
         height = int(pad + pill_h + row_gap + self.px(1) + row_gap + row_h + pad)
 
         k = self.SUPERSAMPLE
-        # A per-pixel-alpha sheet: the desktop stays visible through the panel, so the
-        # glass is really glass instead of a photo pretending to be one.
+        # Liquid glass: a milky sheet with a prismatic rim, laid on the desktop through the
+        # window's per-pixel alpha so whatever is behind it still shows through.
         base = Image.new('RGBA', (width, height), (0, 0, 0, 0))
-        glass.sheet(base, (0, 0, width, height), self.px(14), tint=(14, 12, 8, 176),
-                    border=132, highlight=100, shadow=18)
+        liquid.sheet(base, (0, 0, width, height), self.px(18), alpha=206, shadow=36,
+                     prism=215, rim=238, gloss=124)
         draw = ImageDraw.Draw(base)
 
         # grip dots on the left, the only drag handle that also reads as part of the glass
         for index in range(3):
             cy = height / 2 - self.px(9) + index * self.px(9)
             draw.ellipse((pad + self.px(2), cy - self.px(1.5), pad + self.px(5), cy + self.px(1.5)),
-                         fill=(236, 248, 243, 120))
+                         fill=(90, 100, 118, 150))
 
         left = pad + grip_w + grip_gap
         top = pad
@@ -350,17 +352,17 @@ class MainPanel:
         if self.credit:
             draw = ImageDraw.Draw(base)
             draw.text((left + body_width - self.px(2), pad + pill_h / 2), self.credit, font=credit_font,
-                      fill=(222, 236, 230, 214), anchor='rm')
+                      fill=(88, 98, 116, 232), anchor='rm')
 
         line_y = pad + pill_h + row_gap
-        draw.line((left, line_y, left + body_width, line_y), fill=(255, 255, 255, 64), width=max(1, int(self.unit)))
+        draw.line((left, line_y, left + body_width, line_y), fill=(120, 132, 152, 70), width=max(1, int(self.unit)))
 
         stats_top = line_y + row_gap
         x = left
         for index, ((title, value), width_) in enumerate(zip(stats, stat_widths)):
-            draw.text((x, stats_top + row_h / 2), title, font=fonts['tiny'], fill=(206, 220, 214, 244), anchor='lm')
+            draw.text((x, stats_top + row_h / 2), title, font=fonts['tiny'], fill=(96, 106, 124, 250), anchor='lm')
             x += int(draw_probe.textlength(title, font=fonts['tiny'])) + self.px(6)
-            draw.text((x, stats_top + row_h / 2), value, font=fonts['number'], fill=(240, 250, 246, 255), anchor='lm')
+            draw.text((x, stats_top + row_h / 2), value, font=fonts['number'], fill=(24, 30, 40, 255), anchor='lm')
             x += stat_widths[index] - (int(draw_probe.textlength(title, font=fonts['tiny'])) + self.px(6))
             x += self.px(16)
         actions_left = left + body_width - actions_width
@@ -379,31 +381,36 @@ class MainPanel:
 
     def _draw_pill(self, base, box, item):
         hover = item['key'] == self.hover and item['enabled']
-        tint, accent, colour = GLASS_KINDS.get(item['kind'], GLASS_KINDS['soft'])
-        if not item['enabled']:
-            tint, accent, colour = 16, None, (158, 176, 170)
-            wash = 22
-        elif hover:
-            tint, wash = tint + 20, 64
-        else:
-            wash = 46
         x0, y0, x1, y1 = box
-        radius = self.px((y1 - y0) / (2 * self.unit))
-        # Pills sit *on* the bar, so they are composited over it instead of replacing it:
-        # a lift of white glass that keeps the sheet underneath visible.
-        plate = Image.new('RGBA', base.size, (0, 0, 0, 0))
-        glass.sheet(plate, box, int(radius), tint=(255, 255, 255, wash),
-                    border=132 if item['enabled'] else 66, highlight=96)
-        if accent:
-            ImageDraw.Draw(plate).rounded_rectangle((x0, y0, x1, y1), radius=int(radius),
-                                                    fill=accent + (64,))
-        base.alpha_composite(plate)
-        draw = ImageDraw.Draw(base)
-        # A faint drop shadow keeps the labels readable over any wallpaper.
-        draw.text(((x0 + x1) / 2 + self.px(.7), (y0 + y1) / 2 + self.px(.7)), item['text'], font=item['font'],
-                  fill=(0, 0, 0, 110), anchor='mm')
-        draw.text(((x0 + x1) / 2, (y0 + y1) / 2), item['text'], font=item['font'], fill=colour + (255,),
-                  anchor='mm')
+        centre = ((x0 + x1) / 2, (y0 + y1) / 2)
+        kind = item['kind']
+        # Each pill refracts a different slice of the spectrum, the way the reference board does.
+        phase = (x0 / max(1, base.width)) * 1.1 % 1.0
+        if not item['enabled']:
+            liquid.sheet(base, box, int(self.px(15)), alpha=96, shadow=0, prism=40, rim=120, gloss=60,
+                         phase=phase)
+            liquid.label(ImageDraw.Draw(base), centre, item['text'], item['font'],
+                         fill=(150, 158, 172), anchor='mm')
+            return
+        if kind == 'primary':
+            liquid.capsule(base, box, gradient=liquid.BLUE, shadow=90 if hover else 60,
+                           text=item['text'], font=item['font'])
+            return
+        if kind == 'gold':
+            liquid.capsule(base, box, gradient=liquid.VIOLET, shadow=80 if hover else 54,
+                           text=item['text'], font=item['font'])
+            return
+        if kind == 'on':
+            # An active toggle keeps the glass but warms to mint, the way a lit switch does.
+            liquid.sheet(base, box, int(self.px(15)), alpha=226 if hover else 214, shadow=0,
+                         tint=(206, 250, 234), prism=120, rim=225, gloss=110, phase=phase)
+            liquid.label(ImageDraw.Draw(base), centre, item['text'], item['font'],
+                         fill=(12, 92, 68), anchor='mm')
+            return
+        liquid.sheet(base, box, int(self.px(15)), alpha=214 if hover else 168, shadow=0,
+                     prism=200 if hover else 150, rim=232, gloss=120 if hover else 96, phase=phase)
+        liquid.label(ImageDraw.Draw(base), centre, item['text'], item['font'],
+                     fill=liquid.INK if hover else (48, 56, 72), anchor='mm')
 
     # -- window surface ----------------------------------------------------------------
     def _init_layered(self):
@@ -445,18 +452,18 @@ class MainPanel:
     TAB = (128, 20)          # width and height of the folded tab, in CSS pixels
 
     def _tab(self):
-        """The folded state: a small glass nub with the grip dots and a label."""
+        """The folded state: a small liquid-glass nub with the grip dots and a label."""
         k, grip = self.SUPERSAMPLE, self.fonts()['tiny']
-        width, height = self.px(self.TAB[0]), self.px(self.TAB[1])
+        width, height = self.px(self.TAB[0]), self.px(self.TAB[1] + 2)
         base = Image.new('RGBA', (width, height), (0, 0, 0, 0))
-        glass.sheet(base, (0, 0, width, height), self.px(10), tint=(22, 17, 11, 132),
-                    border=126, highlight=92, shadow=10)
+        liquid.sheet(base, (0, 0, width, height), self.px(12), alpha=222, shadow=24, prism=130,
+                     rim=235, gloss=110)
         draw = ImageDraw.Draw(base)
         for index in range(3):
             cx = self.px(15) + index * self.px(7)
             draw.ellipse((cx - self.px(1.7), height / 2 - self.px(1.7), cx + self.px(1.7), height / 2 + self.px(1.7)),
-                         fill=(240, 248, 244, 216))
-        draw.text((self.px(42), height / 2), '工具栏', font=grip, fill=(240, 248, 244, 236), anchor='lm')
+                         fill=(84, 94, 112, 220))
+        liquid.label(draw, (self.px(42), height / 2), '工具栏', grip, fill=liquid.INK, anchor='lm')
         return base.resize((max(1, width // k), max(1, height // k)), Image.Resampling.LANCZOS)
 
     def set_armed(self, armed):
@@ -685,20 +692,20 @@ class ResultDialog:
         for event in ('<Map>', '<Unmap>', '<Destroy>'):
             top.bind(event, lambda e, name=event: diag.log(f'result window event: {name}')
                      if e.widget is top else None, add='+')
-        top.configure(bg=BG)
+        top.configure(bg=WINDOW_BG)
         top.transient(root)
         top.resizable(False, False)
         top.iconbitmap(str(card.LOGO.with_suffix('.ico')))
-        shell = tk.Frame(top, bg=BG)
+        shell = tk.Frame(top, bg=WINDOW_BG)
         shell.pack(fill='both', expand=True)
         self.shell = shell
         self.backdrop_photo = None
-        self.backdrop = tk.Label(shell, bd=0, bg=BG)
+        self.backdrop = tk.Label(shell, bd=0, bg=WINDOW_BG)
         self.backdrop.place(x=0, y=0, relwidth=1, relheight=1)
         self.backdrop.lower()
 
         self.stage = tk.Canvas(shell, width=self.PREVIEW[0], height=self.PREVIEW[1], bd=0,
-                               highlightthickness=0, bg='#08120f', cursor='hand2')
+                               highlightthickness=0, bg=WINDOW_BG, cursor='hand2')
         self.stage.pack()
         self.stage_item = self.stage.create_image(0, 0, anchor='nw')
         self.stage.bind('<Motion>', self._on_motion)
@@ -710,7 +717,7 @@ class ResultDialog:
         if callbacks.get('leaderboard'):
             Pill(shell, '查看排行榜  ›', callbacks['leaderboard'], 'glass_ghost', pady=8).pack(fill='x')
 
-        self.share = tk.Frame(shell, bg=BG, height=52)
+        self.share = tk.Frame(shell, bg=WINDOW_BG, height=52)
         self.share.pack(fill='x', padx=12, pady=12)
         self.share.pack_propagate(False)
         for text, command, kind in (('保存图片', self.save, 'glass'), ('复制图片', self.copy, 'glass'),
@@ -719,10 +726,10 @@ class ResultDialog:
                                      padx=8, pady=11))
         self._magnetic = {}
 
-        status = self.status = tk.Frame(shell, bg=BG, height=30)
+        status = self.status = tk.Frame(shell, bg=WINDOW_BG, height=30)
         status.pack_propagate(False)
         self.feedback_text = tk.StringVar(top)
-        self.feedback = tk.Label(status, textvariable=self.feedback_text, font=(FONT, 8), fg=MUTED, bg=BG,
+        self.feedback = tk.Label(status, textvariable=self.feedback_text, font=(FONT, 8), fg='#5a657a', bg=WINDOW_BG,
                                  anchor='w', justify='left')
         self.feedback.pack(side='left', fill='x', expand=True)
         self.feedback.bind('<ButtonRelease-1>', lambda event: self.open_folder())
@@ -752,7 +759,7 @@ class ResultDialog:
                     (bottom - upper - extra_h - 32) / self.PREVIEW[1])
         self.stage_size = (max(1, int(self.PREVIEW[0] * scale)), max(1, int(self.PREVIEW[1] * scale)))
         self.stage.configure(width=self.stage_size[0], height=self.stage_size[1])
-        self.stage_bg = glass.backdrop(self.stage_size, darken=.38, blur=1.4, centering=(.5, .34))
+        self.stage_bg = card.stage(self.stage_size)
         self._layout_share()
         self._rescale_card()
         top.update_idletasks()
@@ -798,10 +805,9 @@ class ResultDialog:
             self._magnetic[index] = (x, 0)
 
     def _paint_backdrop(self, width, height):
-        """The window behind the card: the same arena photo under a glass panel."""
+        """The window behind the card: the same pale liquid stage the poster is drawn on."""
         size = (max(1, int(width)), max(1, int(height)))
-        image = glass.vignette(glass.backdrop(size, darken=.38, blur=2.0, centering=(.5, .34)), .26)
-        glass.glass(image, (0, 0, size[0], size[1]), 0, blur=6, border=94, shadow=0, tint=(255, 255, 255, 18))
+        image = card.stage(size)
         self.backdrop_photo = ImageTk.PhotoImage(image.convert('RGB'), master=self.top)
         self.backdrop.configure(image=self.backdrop_photo)
 
@@ -889,11 +895,6 @@ class ResultDialog:
     def _compose(self):
         width, height = self.stage_size
         frame = self.stage_bg.copy() if self.stage_bg is not None else Image.new('RGBA', (width, height))
-        # aurora and ring are slow to build and drift slowly, so each quarter-phase is
-        # drawn once and reused for the frames that share it
-        aurora = self._cached(self._aurora_cache, int(self.phase * 8) % 4096,
-                              lambda: fx.aurora((width, height), self.phase))
-        frame = Image.blend(frame.convert('RGB'), aurora, .30).convert('RGBA')
         if self.card is not None:
             dx, dy = self.motion
             warped = self._card_layer()
@@ -904,15 +905,17 @@ class ResultDialog:
             frame.alpha_composite(warped, box)
             ring = self._cached(self._ring_cache, int(self.phase * 8) % 4096,
                                 lambda: fx.gradient_ring((warped.width, warped.height), self.phase,
-                                                         radius=24, width=2, alpha=120))
+                                                         radius=24, width=2, alpha=110))
             frame.alpha_composite(ring, box)
         centre = self.pointer or (width / 2, height / 2)
+        # On a pale stage a bright pool would wash the paper out, so the light stays low.
         frame = fx.screen(frame, fx.spotlight((width, height), centre, max(width, height) * .55,
-                                              strength=.30 if self.pointer else .16))
+                                              strength=.14 if self.pointer else .07))
         if self.trail:
-            frame.alpha_composite(fx.trail((width, height), self.trail))
+            frame.alpha_composite(fx.trail((width, height), self.trail, colour=(70, 140, 255)))
         for ripple in self.ripples:
-            frame.alpha_composite(fx.ripple((width, height), (ripple[0], ripple[1]), ripple[2]))
+            frame.alpha_composite(fx.ripple((width, height), (ripple[0], ripple[1]), ripple[2],
+                                            colour=(70, 140, 255)))
         self.photo = ImageTk.PhotoImage(frame.convert('RGB'), master=self.top)
         self.stage.itemconfigure(self.stage_item, image=self.photo)
 
@@ -1079,3 +1082,6 @@ def show_update_dialog(root, current, info, entries, on_download):
     dialog.deiconify()
     dialog.lift()
     return dialog
+
+
+
