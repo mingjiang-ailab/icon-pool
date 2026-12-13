@@ -37,18 +37,10 @@ from .wallpaper import primary_wallpaper
 
 
 def circle_ball(image):
-    """Round an icon off to a ball, so a tight rack shows the edges touching."""
-    side = max(image.size)
-    square = Image.new('RGBA', (side, side), (0, 0, 0, 0))
-    square.alpha_composite(image, ((side - image.width) // 2, (side - image.height) // 2))
-    scale = 3
-    mask = Image.new('L', (side * scale, side * scale), 0)
-    ImageDraw.Draw(mask).ellipse((1, 1, side * scale - 2, side * scale - 2), fill=255)
-    mask = mask.resize((side, side), Image.Resampling.LANCZOS)
-    square.putalpha(Image.composite(square.getchannel('A'), Image.new('L', (side, side), 0), mask))
-    ImageDraw.Draw(square).ellipse((0, 0, side - 1, side - 1), outline=(8, 20, 18, 90),
-                                   width=max(1, side // 32))
-    return square
+    """Turn any flat icon into a lit 3D billiard ball (same shading for every ball)."""
+    from .art import sphere_shade
+
+    return sphere_shade(image)
 
 BALL_CANVAS = 128
 INTRO_DURATION = 1.25
@@ -525,10 +517,18 @@ class BilliardsOverlay:
         from . import teams
         from .art import eight_art
 
+        # The desktop listing is rebuilt from scratch on every reload, so keep the
+        # pristine list: a later 选队 must not rack the roster balls as "desktop icons".
+        if not hasattr(self, 'desktop_items'):
+            self.desktop_items = [dict(item) for item in self.items]
+            self.desktop_rects = list(self.rects)
+            self.desktop_fonts = list(self.fonts)
+        base_items, base_rects, base_fonts = self.desktop_items, self.desktop_rects, self.desktop_fonts
+
         loaded = []
-        for index in priority_order(self.items):
-            item = self.items[index]
-            icon, _ = self.rects[index]
+        for index in priority_order(base_items):
+            item = base_items[index]
+            icon, _ = base_rects[index]
             size = min(icon[2] - icon[0], icon[3] - icon[1])
             source = None
             for requested in dict.fromkeys((max(128, size), size)):
@@ -585,15 +585,16 @@ class BilliardsOverlay:
             order[slot] = ('desktop', (index, source))
 
         items, rects, fonts, sources = [], [], [], []
+        finished = set()  # indices whose artwork already is a finished ball (the black 8)
         for serial, entry in enumerate(order):
             if entry is None:  # defensive: never leave a hole in the rack
                 entry = ('team', roster[serial % len(roster)][0])
             kind, payload = entry
             if kind == 'desktop':
                 index, source = payload
-                items.append(self.items[index])
-                rects.append(self.rects[index])
-                fonts.append(self.fonts[index] or getattr(self, 'font', None))
+                items.append(base_items[index])
+                rects.append(base_rects[index])
+                fonts.append(base_fonts[index] or getattr(self, 'font', None))
                 sources.append(source)
             elif kind == 'team':
                 name = payload
@@ -607,11 +608,13 @@ class BilliardsOverlay:
                 rects.append(fake_rect(serial))
                 fonts.append(getattr(self, 'font', None))
                 sources.append(eight.copy())
+                finished.add(serial)
                 self.eight_index = serial
         self.items = items
         self.rects = rects
         self.fonts = fonts
         self.sources = sources
+        self.finished_balls = finished
         self.real_count = len(sources)
         self.padded = 0
         self.team_key = team_key
@@ -622,6 +625,7 @@ class BilliardsOverlay:
         """Build label canvases and the resting pose each icon starts from."""
         self.frame_cache = OrderedDict()
         self.frame_cache_bytes = 0
+        self.templates, self.anchors = [], []
         desktop_sizes = []
         for index, (source, (icon, label)) in enumerate(zip(self.sources, self.rects)):
             desktop_source = source.copy()
@@ -662,7 +666,9 @@ class BilliardsOverlay:
                       + (desktop_bounds[0] + desktop_bounds[2]) / 2)
             bottom = icon[3] - top - desktop_source.height + desktop_bounds[3]
             desktop_sizes.append((desktop_bounds[2] - desktop_bounds[0], desktop_bounds[3] - desktop_bounds[1]))
-            self.sources[index] = circle_ball(source.crop(bounds))
+            # Every ball gets the same sphere shading; the black 8 artwork already is one.
+            ball = source.crop(bounds)
+            self.sources[index] = source if index in self.finished_balls else circle_ball(ball)
             self.templates.append(frame)
             self.anchors.append((left, top, center, bottom))
             self.drawn.append(None)
@@ -717,6 +723,34 @@ class BilliardsOverlay:
 
     def request_eight_texture(self, texture):
         self.eight_requests.put(texture.copy() if texture is not None else None)
+
+    def reload_roster(self):
+        """Re-rack with the roster currently chosen in 选队, without restarting the app.
+
+        The desktop side of the rack is redrawn from the pristine icon list, so the
+        new seven balls replace the old ones immediately instead of only after a
+        relaunch. Returns True when the table was rebuilt.
+        """
+        from . import teams
+
+        choice = teams.read_team_choice()
+        if choice in teams.TEAM_KEYS and choice == getattr(self, 'team_key', None):
+            return False
+        if self.transition is not None:
+            return False
+        sink = self.table.snapshot_sink
+        self.load_icon_sources()
+        self.build_templates()
+        self.table.snapshot_sink = sink
+        self.drawn = [None] * len(self.items)
+        self.pointer = TablePointer()
+        self.white_frame = None
+        self.eight_frame = None
+        self.guide_key = None
+        self.cue_key = None
+        self.charge_key = None
+        diag.log(f'roster reloaded: choice={choice} team={self.team_key}')
+        return True
 
     def set_hidden(self, hidden, now):
         """Hide every game window and show the real icons again (or the reverse), pausing the round."""
@@ -789,7 +823,8 @@ class BilliardsOverlay:
         else:
             if self.restart_requested.is_set():
                 self.restart_requested.clear()
-                self.table.reset()
+                if not self.reload_roster():
+                    self.table.reset()
                 self.pointer = TablePointer()
                 self.drawn = [None] * len(self.items)
             self.update_pointer(now, screen)

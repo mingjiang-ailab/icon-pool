@@ -119,6 +119,20 @@ class ApiTests(unittest.TestCase):
         self.api = RankApi(self.server.url, '9.9.9', timeout=2)
         self.creds = {'device_id': DEVICE, 'secret': SECRET}
 
+    def test_gateway_errors_are_retried_and_then_reported_as_server(self):
+        # The real host answers 522 with an empty body while its origin restarts.
+        self.server.reply(522, b'')
+        self.server.reply(200, {'round_id': ROUND})
+        self.assertEqual(self.api.start_round(self.creds), ROUND)
+        self.assertEqual(len(self.server.requests), 2)
+        for _ in range(3):
+            self.server.reply(522, b'')
+        with self.assertRaises(RankError) as raised:
+            self.api.start_round(self.creds)
+        self.assertEqual(raised.exception.code, 'server')
+        self.assertEqual(raised.exception.status, 522)
+        self.assertIn('排名服务器', ERROR_TEXT['server'])
+
     def test_rankings_public_and_signed_with_personal_best_outside_top50(self):
         data = {'entries': [{'rank': 1, 'avg_ms': 1234, 'is_me': False}],
                 'me': {'rank': 128, 'avg_ms': 9000, 'is_me': True},

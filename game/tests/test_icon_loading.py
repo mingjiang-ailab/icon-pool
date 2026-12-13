@@ -78,3 +78,36 @@ class IconLoadingTests(unittest.TestCase):
             overlay.build_templates()
         self.assertEqual(len(overlay.poses), 15)
         self.assertLessEqual(max(overlay.sources[0].size), 64)
+
+    @patch("dib.overlay.diag.log")
+    def test_switching_team_reracks_with_the_new_roster_and_keeps_desktop_icons(self, log):
+        overlay = self.overlay(12)
+        red = lambda identity, size: Image.new("RGBA", (32, 32), (200, 30, 30, 255))
+        with patch("dib.overlay.artwork", side_effect=red):
+            with patch("dib.teams.pick_team", return_value="sports"):
+                overlay.load_icon_sources()
+            self.assertEqual(overlay.team_key, "sports")
+            with patch("dib.teams.pick_team", return_value="anime"):
+                overlay.load_icon_sources()
+        roster = {item["name"] for item in overlay.items if item["id"].startswith("roster://")}
+        self.assertEqual(roster, set(teams.ROSTER["anime"]))
+        self.assertEqual(overlay.team_key, "anime")
+        self.assertEqual(sum(1 for item in overlay.items if item["id"].startswith("icon-")), 7)
+        self.assertEqual(overlay.items[teams.EIGHT_SLOT]["id"], "black-eight")
+
+    def test_reload_roster_rebuilds_only_when_the_choice_changed(self):
+        import types
+        overlay = self.overlay(5)
+        overlay.transition = None
+        overlay.team_key = "sports"
+        overlay.table = types.SimpleNamespace(snapshot_sink="sink")
+        calls = []
+        overlay.load_icon_sources = lambda: calls.append("load")
+        overlay.build_templates = lambda: calls.append("build")
+        with patch("dib.teams.read_team_choice", return_value="sports"):
+            self.assertFalse(overlay.reload_roster())
+        self.assertEqual(calls, [])
+        with patch("dib.teams.read_team_choice", return_value="anime"):
+            self.assertTrue(overlay.reload_roster())
+        self.assertEqual(calls, ["load", "build"])
+        self.assertEqual(overlay.table.snapshot_sink, "sink")

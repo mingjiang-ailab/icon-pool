@@ -40,6 +40,7 @@ HASH_SALT = b'dib-rank-v1|'
 ERROR_TEXT = {
     'network': '排名服务暂时连接不上，本局成绩未提交',
     'bad_response': '排名服务返回异常，本局成绩未提交',
+    'server': '排名服务器暂时不可用，本局成绩未提交',
     'rate_limited': '请求过于频繁，本局成绩未提交',
     'busy': '排名服务繁忙，本局成绩未提交',
     'stale_timestamp': '系统时间不准，请校准后重试',
@@ -48,6 +49,10 @@ ERROR_TEXT = {
     'no_round': '未能连接排名服务，本局不计入排名',
     'implausible_time': '成绩校验未通过，本局不计入排名',
 }
+# Cloudflare/origin hiccups come back as 5xx with an empty body; retrying is safe
+# because every endpoint is keyed by device or round id.
+RETRY_STATUSES = (500, 502, 503, 504, 520, 521, 522, 523, 524)
+RETRY_DELAYS = (0.5, 1.2)
 
 
 def is_rankable(ball_count):
@@ -102,6 +107,23 @@ class RankApi:
         self.opener = urllib.request.build_opener(_NoRedirect)
 
     def _request(self, method, path, payload=None, creds=None):
+        """Signed call with retries for the origin hiccups the ranking host regularly returns.
+
+        Cloudflare answers 522 with an empty body while the origin restarts; in the
+        past that surfaced as "排名服务返回异常" and the round was thrown away. Every
+        call is now retried twice on 5xx / connection errors before giving up.
+        """
+        attempts = len(RETRY_DELAYS) + 1
+        for attempt in range(attempts):
+            try:
+                return self._request_once(method, path, payload, creds)
+            except RankError as error:
+                transient = error.code in ('network', 'server', 'bad_response') and error.status in (0, *RETRY_STATUSES)
+                if not transient or attempt + 1 >= attempts:
+                    raise
+                time.sleep(RETRY_DELAYS[min(attempt, len(RETRY_DELAYS) - 1)])
+
+    def _request_once(self, method, path, payload=None, creds=None):
         body = b'' if payload is None else json.dumps(payload, separators=(',', ':')).encode('utf-8')
         headers = {'User-Agent': f'DesktopIconBilliards/{self.version}', 'Accept': 'application/json'}
         if method == 'POST':
@@ -125,12 +147,16 @@ class RankApi:
         try:
             data = json.loads(raw.decode('utf-8'))
         except (UnicodeDecodeError, ValueError):
-            raise RankError('bad_response', status) from None
+            # An empty body or an HTML error page: the origin, not the protocol, failed.
+            code = 'server' if status >= 500 else 'bad_response'
+            raise RankError(code, status) from None
         if not isinstance(data, dict):
             raise RankError('bad_response', status)
         if status != 200:
             code = data.get('error')
-            raise RankError(code if isinstance(code, str) else 'error', status)
+            if not isinstance(code, str):
+                code = 'server' if status >= 500 else 'error'
+            raise RankError(code, status)
         return data
 
     def register(self, machine_hash):
@@ -398,12 +424,22 @@ class RankController:
         total_ms, count, shots = table.play_ms, table.icon_count, table.shots
 
         def job():
-            try:
-                data = self._call(lambda creds: self.api.finish_round(creds, round_id, total_ms, count, shots))
-            except RankError as error:
-                self.inbox.put(('failed', serial, error.code))
-            else:
-                self.inbox.put(('result', serial, data))
+            # The origin drops requests while it restarts; a finished round is worth
+            # a few more attempts before it is declared unsubmitted.
+            delay = 0.8
+            for attempt in range(3):
+                try:
+                    data = self._call(lambda creds: self.api.finish_round(creds, round_id, total_ms, count, shots))
+                except RankError as error:
+                    if error.code in ('network', 'server') and attempt < 2:
+                        time.sleep(delay)
+                        delay *= 2
+                        continue
+                    self.inbox.put(('failed', serial, error.code))
+                    return
+                else:
+                    self.inbox.put(('result', serial, data))
+                    return
 
         self._submit_job(job)
 

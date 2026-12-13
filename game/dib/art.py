@@ -5,7 +5,88 @@ alpha layered windows by the shell.
 """
 import math
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageStat
+
+_SHADE_MAPS = {}
+
+
+def _shade_maps(side):
+    """Multiply/add maps that turn any flat picture into a lit sphere (cached per side)."""
+    cached = _SHADE_MAPS.get(side)
+    if cached:
+        return cached
+    work = 96
+    light = (-.42, -.52, .742)
+    norm = math.sqrt(sum(component * component for component in light))
+    lx, ly, lz = (component / norm for component in light)
+    multiply = Image.new('L', (work, work), 0)
+    additive = Image.new('L', (work, work), 0)
+    multiply_pixels, additive_pixels = multiply.load(), additive.load()
+    center = (work - 1) / 2
+    radius = work / 2
+    for py in range(work):
+        y = (py - center) / radius
+        for px in range(work):
+            x = (px - center) / radius
+            z2 = 1 - x * x - y * y
+            if z2 <= 0:
+                continue  # outside the disc: the circle mask decides the alpha
+            z = math.sqrt(z2)
+            diffuse = max(0., x * lx + y * ly + z * lz)
+            # Ambient plus diffuse, then a hard fall-off at the rim so the face
+            # rounds towards the silhouette instead of reading as a sticker.
+            value = .38 + .74 * diffuse
+            edge = max(0., (math.hypot(x, y) - .74) / .26)
+            value *= 1 - .58 * edge * edge
+            specular = math.exp(-(((x + .36) ** 2 + (y + .43) ** 2)) / .022)
+            rim = math.exp(-(((x - .40) ** 2 + (y - .60) ** 2)) / .055)
+            multiply_pixels[px, py] = max(0, min(255, round(255 * value)))
+            additive_pixels[px, py] = max(0, min(255, round(255 * (.92 * specular + .30 * rim))))
+    multiply = multiply.resize((side, side), Image.Resampling.BICUBIC)
+    additive = additive.resize((side, side), Image.Resampling.BICUBIC)
+    maps = (Image.merge('RGB', (multiply, multiply, multiply)),
+            Image.merge('RGB', (additive, additive, additive)))
+    _SHADE_MAPS[side] = maps
+    return maps
+
+
+def sphere_shade(image, side=None, outline=(9, 18, 16, 170)):
+    """Wrap a picture into a shaded billiard ball.
+
+    Everything that ends up on the cloth goes through here: the roster balls, the
+    desktop-icon balls and the DIY faces of the cue and the black 8, so a photo and
+    a stock icon share the same lighting, specular dot and dark rim.
+    """
+    source = image.convert('RGBA')
+    side = int(side or max(24, min(256, max(source.size))))
+    side = max(24, min(512, side))
+    square = Image.new('RGBA', (side, side), (0, 0, 0, 0))
+    scale = 3
+    mask = Image.new('L', (side * scale, side * scale), 0)
+    ImageDraw.Draw(mask).ellipse((1, 1, side * scale - 2, side * scale - 2), fill=255)
+    circle = mask.resize((side, side), Image.Resampling.LANCZOS)
+    picture = source.resize((side, side), Image.Resampling.LANCZOS)
+    # Icons ship with transparent margins: back them with their own average colour so
+    # the sphere stays solid instead of showing black holes around the logo.
+    if picture.getchannel('A').getextrema()[0] < 250:
+        opaque = picture.getchannel('A').point(lambda value: 255 if value > 160 else 0)
+        statistic = ImageStat.Stat(picture.convert('RGB'), opaque)
+        back = tuple(max(18, min(238, round(channel))) for channel in statistic.mean)
+        solid = Image.new('RGBA', (side, side), (*back, 255))
+        solid.alpha_composite(picture)
+        picture = solid
+    square.alpha_composite(picture, ((side - picture.width) // 2, (side - picture.height) // 2))
+    multiply, additive = _shade_maps(side)
+    body = ImageChops.multiply(square.convert('RGB'), multiply)
+    body = ImageChops.add(body, additive)
+    ball = body.convert('RGBA')
+    ball.putalpha(circle)
+    if outline:
+        ring = Image.new('RGBA', (side, side), (0, 0, 0, 0))
+        ImageDraw.Draw(ring).ellipse((0, 0, side - 1, side - 1), outline=outline,
+                                     width=max(1, round(side / 40)))
+        ball.alpha_composite(ring)
+    return ball
 
 
 def _credit_font(size):
@@ -261,9 +342,10 @@ def guide_art(lines, circles=(), luma=None):
 def white_art(radius, shaded=False, texture=None):
     """Draw the cue ball, optionally shaded as a lit sphere."""
     side = max(3, math.ceil(radius * 2) + 4)
+    if texture is not None:
+        return sphere_shade(texture, side)
     frame = Image.new('RGBA', (side * 3, side * 3))
-    if shaded or texture is not None:
-        texture_pixels = texture.load() if texture is not None else None
+    if shaded:
         center = (side * 3 - 1) / 2
         r = max(1, radius * 3)
         pixels = []
@@ -279,14 +361,7 @@ def white_art(radius, shaded=False, texture=None):
                 light = max(0, -.46 * x - .49 * y + .74 * z)
                 shine = math.exp(-((x + .34) ** 2 + (y + .40) ** 2) / .038)
                 value = min(255, round(157 + 96 * light + 32 * shine))
-                if texture_pixels is None:
-                    pixels.append((value, min(255, value + 4), min(255, value + 9), 255))
-                else:
-                    tx = round((x + 1) * .5 * (texture.width - 1))
-                    ty = round((y + 1) * .5 * (texture.height - 1))
-                    color = texture_pixels[tx, ty]
-                    factor = .78 + .22 * light
-                    pixels.append((*[min(255, round(c * factor + 20 * shine)) for c in color[:3]], 255))
+                pixels.append((value, min(255, value + 4), min(255, value + 9), 255))
         frame.putdata(pixels)
         return frame.resize((side, side), Image.Resampling.LANCZOS)
     draw = ImageDraw.Draw(frame)
@@ -321,29 +396,9 @@ def eight_art(radius, texture=None):
         draw.ellipse((side * 3 * .24, side * 3 * .16, side * 3 * .24 + shine, side * 3 * .16 + shine),
                      fill=(255, 255, 255, 60))
         return frame.resize((side, side), Image.Resampling.LANCZOS)
-    frame = Image.new('RGBA', (side * 3, side * 3))
-    texture_pixels = texture.load()
-    center = (side * 3 - 1) / 2
-    r = max(1, radius * 3)
-    pixels = []
-    for py in range(side * 3):
-        y = (py - center) / r
-        for px in range(side * 3):
-            x = (px - center) / r
-            z2 = 1 - x * x - y * y
-            if z2 < 0:
-                pixels.append((0, 0, 0, 0))
-                continue
-            z = math.sqrt(z2)
-            light = max(0, -.46 * x - .49 * y + .74 * z)
-            shine = math.exp(-((x + .34) ** 2 + (y + .40) ** 2) / .038)
-            tx = round((x + 1) * .5 * (texture.width - 1))
-            ty = round((y + 1) * .5 * (texture.height - 1))
-            color = texture_pixels[tx, ty]
-            factor = .74 + .26 * light
-            pixels.append((*[min(255, round(c * factor + 22 * shine)) for c in color[:3]], 255))
-    frame.putdata(pixels)
-    return frame.resize((side, side), Image.Resampling.LANCZOS)
+    # A DIY face rides on the same sphere shading as every other ball, so a photo
+    # keeps its roundness, gloss and rim instead of looking pasted on.
+    return sphere_shade(texture, side)
 
 
 def pocket_particles(frame, index, fade):

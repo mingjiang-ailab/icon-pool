@@ -237,3 +237,23 @@ class AimPreviewTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+    def test_sphere_shade_wraps_a_flat_picture_into_a_lit_ball(self):
+        from dib.art import sphere_shade
+        flat = Image.new('RGBA', (160, 160), (200, 200, 200, 255))
+        ball = sphere_shade(flat, 160)
+        self.assertEqual(ball.size, (160, 160))
+        self.assertEqual(ball.getpixel((0, 0))[3], 0)          # corners are cut off
+        self.assertGreater(ball.getpixel((80, 80))[3], 250)     # centre stays opaque
+        highlight = sum(ball.getpixel((56, 50))[:3]) / 3
+        shadow = sum(ball.getpixel((112, 110))[:3]) / 3
+        self.assertGreater(highlight, shadow + 12)              # top-left is the lit side
+        self.assertGreater(highlight, 255 * .8)                 # and it carries a specular dot
+
+    def test_diy_faces_use_the_same_sphere_shading(self):
+        photo = Image.new('RGBA', (128, 128), (90, 140, 220, 255))
+        for art in (white_art(40, shaded=True, texture=photo),):
+            self.assertEqual(art.getpixel((0, 0))[3], 0)
+            top = sum(art.getpixel((art.width // 3, art.height // 3))[:3]) / 3
+            bottom = sum(art.getpixel((art.width * 2 // 3, art.height * 2 // 3))[:3]) / 3
+            self.assertGreater(top, bottom)
