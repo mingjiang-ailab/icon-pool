@@ -93,11 +93,12 @@ class BilliardsMotion:
                        (self.height - self.radius * 2) / (row_gap * (columns - 1)))
             row_gap *= room
             column_gap *= room
-        # The rack sits close to the right rail: the break happens at the foot
-        # end of the table and the cloth in front of the cue stays open.
+        # The apex ball sits on the foot spot (3/4 of the length from the head
+        # rail); the rack grows towards the foot rail from there, staying clear of
+        # it so the outside balls never hug the cushion.
         rack_width = column_gap * (columns - 1)
-        margin = max(self.pocket_radius + self.radius * 1.25, self.width * .035)
-        start_x = max(left + self.width * .40, right - margin - rack_width)
+        margin = max(self.pocket_radius + self.radius * 1.25, self.width * .045)
+        start_x = min(left + self.width * .75, right - margin - rack_width)
         for column in range(columns):
             # ``slot`` keeps every column on the same half-step lattice even when
             # the last one is only partly filled, so no two balls ever overlap.

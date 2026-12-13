@@ -574,10 +574,11 @@ class BilliardsOverlay:
 
         order = [None] * (teams.TEAM_SIZE * 2 + 1)
         order[teams.EIGHT_SLOT] = ('eight', '黑8')
-        # The black 8 sits in the middle of the third row and the two back
-        # corners belong to different teams, as in a standard 16-ball rack.
-        desktop_slots = [14, 2, 5, 7, 9, 11, 13][:teams.TEAM_SIZE]
-        team_slots = [0, 1, 3, 6, 8, 10, 12][:teams.TEAM_SIZE]
+        # The black 8 sits in the middle of the third row; the apex and the two
+        # back corners alternate, and the two teams are interleaved around it so
+        # same-colour balls stay apart, as in a standard 16-ball rack.
+        desktop_slots = [1, 2, 7, 9, 10, 11, 13][:teams.TEAM_SIZE]
+        team_slots = [0, 3, 5, 6, 8, 12, 14][:teams.TEAM_SIZE]
         for slot, (name, _image) in zip(team_slots, roster):
             order[slot] = ('team', name)
         for slot, (index, source) in zip(desktop_slots, desktop_pool):

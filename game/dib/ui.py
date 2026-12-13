@@ -23,7 +23,7 @@ from .display import dpi_context
 from .hotkeys import Hotkeys
 from .instance import acquire_instance, claim_instance_mutex, publish_version
 from .overlay import BilliardsOverlay
-from .panel import MainPanel, ResultDialog, format_duration, show_update_dialog
+from .panel import FONT, MainPanel, ResultDialog, format_duration, show_update_dialog
 from .paths import runtime_directory
 from .leaderboard import LeaderboardDialog
 from .rank import RankApi, RankController, RankSettings, average_seconds, data_directory
@@ -109,7 +109,8 @@ class DesktopBilliardsApp:
         self.settings = self.make_settings()
         self.white_ball_dialog = None
         self.eight_ball_dialog = None
-        self.break_dialog = None
+        self.team_dialog = None
+        self.key_ball_dialog = None
         self.white_texture = None
         self.white_texture_path = self.settings.path.parent / 'white-ball.png'
         if self.white_texture_path.exists():
@@ -138,7 +139,8 @@ class DesktopBilliardsApp:
             'quit': self.close, 'toggle_felt': self.toggle_felt,
             'leaderboard': self.show_leaderboard,
             'white_ball': self.show_white_ball,
-            'break_settings': self.show_break_settings,
+            'choose_team': self.show_team_dialog,
+            'key_balls': self.show_key_ball_dialog,
             'open_credit': lambda: webbrowser.open(config.DOUYIN_URL),
         }, config.DOUYIN_CREDIT)
         publish_version(root, config.VERSION)
@@ -275,31 +277,46 @@ class DesktopBilliardsApp:
         if self.runner is not None:
             self.runner.overlay.request_eight_texture(texture)
 
-    def show_break_settings(self):
-        """Team choice plus the two DIY key balls, applied on the next restart."""
-        if self.break_dialog is not None and self.break_dialog.winfo_exists():
-            self.break_dialog.lift()
+    def show_team_dialog(self):
+        """Pick which roster plays the 7 desktop icons; applies on the next break."""
+        if self.team_dialog is not None and self.team_dialog.winfo_exists():
+            self.team_dialog.lift()
             return
         from . import teams
 
-        dialog = self.break_dialog = tk.Toplevel(self.root)
-        dialog.title('开球设置')
+        dialog = self.team_dialog = tk.Toplevel(self.root)
+        dialog.title('选队')
         dialog.configure(bg='#101b19')
         dialog.resizable(False, False)
         body = ttk.Frame(dialog, padding=18, style='Panel.TFrame')
         body.pack(fill='both', expand=True)
-        ttk.Label(body, text='开球设置', font=(FONT, 13, 'bold'),
+        ttk.Label(body, text='选择比赛队伍', font=(FONT, 13, 'bold'),
                   style='Table.TLabel').pack(anchor='w')
-        ttk.Label(body, text='每局 7 颗队伍球 + 7 颗桌面图标球 + 黑8，点击「重新开始」生效。',
-                  style='Table.TLabel', wraplength=380, justify='left').pack(anchor='w', pady=(4, 12))
+        ttk.Label(body, text='7 颗队伍球 对 7 颗桌面图标球，加黑 8 共 15 颗；点「重新开始」生效。',
+                  style='Table.TLabel', wraplength=340, justify='left').pack(anchor='w', pady=(4, 12))
         choice = tk.StringVar(dialog, value=teams.read_team_choice(self.settings.path))
         for key, label in ((teams.RANDOM_TEAM, '每局随机'), ('anime', '动漫明星'), ('sports', '体育大佬')):
             ttk.Radiobutton(body, text=label, value=key, variable=choice,
                             command=lambda key=key: self.choose_team(key)).pack(anchor='w', pady=2)
-        divider = tk.Frame(body, bg='#263d36', height=1)
-        divider.pack(fill='x', pady=12)
-        ttk.Label(body, text='关键球 DIY（可选照片，自动裁圆并加球边）',
-                  style='Table.TLabel').pack(anchor='w', pady=(0, 8))
+        ttk.Button(body, text='关闭', command=dialog.destroy,
+                   style='Table.TButton').pack(anchor='e', pady=(16, 0))
+        dialog.bind('<Escape>', lambda event: dialog.destroy())
+
+    def show_key_ball_dialog(self):
+        """The DIY entry for the two key balls: the cue and the black 8."""
+        if self.key_ball_dialog is not None and self.key_ball_dialog.winfo_exists():
+            self.key_ball_dialog.lift()
+            return
+        dialog = self.key_ball_dialog = tk.Toplevel(self.root)
+        dialog.title('关键球 DIY')
+        dialog.configure(bg='#101b19')
+        dialog.resizable(False, False)
+        body = ttk.Frame(dialog, padding=18, style='Panel.TFrame')
+        body.pack(fill='both', expand=True)
+        ttk.Label(body, text='关键球 DIY', font=(FONT, 13, 'bold'),
+                  style='Table.TLabel').pack(anchor='w')
+        ttk.Label(body, text='选本机图片替换球的缩略图：自动裁成圆形，白球烘白底、黑 8 烘黑底蒙版。',
+                  style='Table.TLabel', wraplength=340, justify='left').pack(anchor='w', pady=(4, 14))
         rows = ttk.Frame(body, style='Panel.TFrame')
         rows.pack(fill='x')
         ttk.Button(rows, text='白球外观', command=self.show_white_ball,

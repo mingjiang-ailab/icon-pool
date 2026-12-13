@@ -5,7 +5,7 @@ description: Icon Pool v1.0 —— 把 Windows 桌面图标池变成台球桌的
 
 # Icon Pool v1.0 · 桌面图标台球
 
-Windows 10/11 x64 的桌面小游戏：桌面图标池变成台球，白球瞄准蓄力击球，图标滚动、碰撞、进袋，退出后桌面恢复原样。技术栈 Python + tkinter 覆盖层 + pywin32 Shell COM + PyInstaller 单文件打包。仓库根目录的 `game/` 是完整可构建源码（当前 0.4.0，球径按 70% 绘制、球面与碰撞圆同径）。
+Windows 10/11 x64 的桌面小游戏：桌面图标池变成台球，白球瞄准蓄力击球，图标滚动、碰撞、进袋，退出后桌面恢复原样。技术栈 Python + tkinter 覆盖层 + pywin32 Shell COM + PyInstaller 单文件打包。仓库根目录的 `game/` 是完整可构建源码（当前 0.4.1，球径按 70% 绘制、球面与碰撞圆同径）。
 
 ## 先确认环境
 
@@ -17,10 +17,10 @@ Windows 10/11 x64 的桌面小游戏：桌面图标池变成台球，白球瞄�
 
 一局固定 15 颗目标球 + 1 颗主球，启动时在桌面覆盖层上组阵（`dib/teams.py` + `dib/overlay.py` + `dib/table.py`）：
 
-1. 队伍球：从 `game/assets/teams/anime`（动漫明星）或 `game/assets/teams/sports`（体育大佬）取 7 个 `01.ico…07.ico`，按 `dib/teams.py` 的 `ROSTER` 命名上球（球面右下角带 1–7 号与名字）。选队读 `%APPDATA%\DesktopIconBilliards\ui.json` 的 `team`，可选 `random`/`anime`/`sports`；工具栏「开球设置」里切换，下一局「重新开始」生效。
+1. 队伍球：从 `game/assets/teams/anime`（动漫明星）或 `game/assets/teams/sports`（体育大佬）取 7 个 `01.ico…07.ico`，按 `dib/teams.py` 的 `ROSTER` 命名上球（球面右下角带 1–7 号与名字）。选队读 `%APPDATA%\DesktopIconBilliards\ui.json` 的 `team`，可选 `random`/`anime`/`sports`；工具栏「选队」切换，下一局「重新开始」生效。
 2. 桌面球：从真实桌面项里随机抽 7 个 Shell 缩略图，圆形裁成球面；桌面不足 7 个时循环复用，不新建任何桌面文件。
 3. 黑 8：`dib/art.py` 的 `eight_art()` 绘制，摆在第三排正中（`teams.EIGHT_SLOT = 4`）；两队各占一颗后排角球，符合 16 球摆架的“8 号居中、底角分属两队”惯例。
-4. 摆球几何：列距 `√3·r`、行距 `2r`，相邻球心距恰好等于直径；球架整体贴右侧底线（`start_x = max(left+width*.40, right-margin-rack_width)`）。
+4. 摆球几何：列距 `√3·r`、行距 `2r`，相邻球心距恰好等于直径；三角架顶点球放在台面 3/4 处的置球点上（`start_x = left + width*.75`），向右展开且离底库留出余量，不贴后台边缘。两队与桌面图标按相邻异色交替，同色相邻对已降到最少。
 5. 黑 8 规则：只有其余 14 颗球全部进袋后打黑 8 才有效；提前入袋由 `_black_eight_foul()` 摆回起始点并 `+30 s`（`EIGHT_PENALTY_MS`），罚时计入 `play_ms`，直接影响平均每球用时与排名。
 6. 部署方式是在 `Progman`/`WorkerW` 下挂一层子窗口覆盖层，隐藏 `SysListView32`，所以看起来就是“桌面本身变成了球台”；真实桌面文件在游戏期间不被移动或修改，退出后覆盖层销毁、`SysListView32` 复位。
 7. 安装脚本同时重建桌面快捷方式与开始菜单项，快捷方式目标指向 `%LOCALAPPDATA%\Programs\DesktopIconBilliards\DesktopIconBilliards.exe`，图标取自 exe 内嵌 ico（深绿台呢 + 黑 8 号球海报风格）。

@@ -143,7 +143,8 @@ class MainPanel:
         for items in (
                 (('guide', '辅助线', 'toggle_guide', 'on'),
                  ('felt', '台面', 'toggle_felt', 'ghost'),
-                 ('break_settings', '开球设置', 'break_settings', 'ghost')),
+                 ('team', '选队', 'choose_team', 'ghost'),
+                 ('key_balls', '关键球DIY', 'key_balls', 'ghost')),
                 (('rank', '排名', 'toggle_rank', 'off'),
                  ('leaderboard', '排行榜', 'leaderboard', 'soft')),
                 (('update', '检查更新', 'check_updates', 'ghost'),
