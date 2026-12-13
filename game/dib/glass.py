@@ -142,6 +142,36 @@ def pill(canvas, box, radius=None, *, tint=(255, 255, 255, 26), border=88, blur=
     return canvas
 
 
+def sheet(canvas, box, radius=24, *, tint=(24, 19, 12, 120), border=112, highlight=84, shadow=0):
+    """A translucent rounded panel drawn on a per-pixel-alpha canvas.
+
+    Unlike :func:`glass` there is no photo to blur: the panel keeps a low alpha so the
+    desktop itself shows through the real window behind it, and only the border, the top
+    highlight and the soft drop shadow describe the sheet.
+    """
+    x0, y0, x1, y1 = (int(round(value)) for value in box)
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(canvas.width, x1), min(canvas.height, y1)
+    size = (x1 - x0, y1 - y0)
+    if size[0] < 4 or size[1] < 4:
+        return canvas
+    mask = _mask(size, radius)
+    if shadow:
+        _shadow(canvas, (x0, y0, x1, y1), radius, shadow)
+    canvas.paste(Image.new('RGBA', size, tint), (x0, y0), mask)
+    draw = ImageDraw.Draw(canvas)
+    draw.rounded_rectangle((x0, y0, x1 - 1, y1 - 1), radius=radius, outline=WHITE + (border,), width=2)
+    r = radius
+    y = y0 + 3
+    if r >= 6 and x1 - x0 > 2 * r + 4:
+        draw.line((x0 + r, y, x1 - r, y), fill=WHITE + (highlight,), width=2)
+        draw.arc((x0 + 2, y0 + 2, x0 + 2 * r, y0 + 2 * r), 182, 268, fill=WHITE + (highlight,), width=2)
+        draw.arc((x1 - 2 * r, y0 + 2, x1 - 2, y0 + 2 * r), 272, 358, fill=WHITE + (highlight,), width=2)
+    elif x1 - x0 > 8:
+        draw.line((x0 + 2, y, x1 - 2, y), fill=WHITE + (highlight,), width=2)
+    return canvas
+
+
 def text_shadow(draw, xy, text, font, fill, anchor='la', offset=2, alpha=120):
     draw.text((xy[0] + offset, xy[1] + offset), text, font=font, fill=(0, 0, 0, alpha), anchor=anchor)
     draw.text(xy, text, font=font, fill=fill, anchor=anchor)

@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import time
 import tkinter as tk
+import traceback
 from tkinter import ttk
 
 import win32api
@@ -18,7 +19,7 @@ import win32gui
 
 from PIL import Image, ImageDraw, ImageFilter, ImageTk
 
-from . import card, diag, fx, glass
+from . import card, diag, fx, glass, layer
 from .release_notes import note_blocks
 
 BG = '#0e1a18'
@@ -146,12 +147,12 @@ def configure_styles(root):
 
 GLASS_KINDS = {
     # kind -> (tint alpha, accent wash, label colour)
-    'primary': (22, (105, 221, 179), (10, 32, 27)),
-    'soft': (34, None, (240, 250, 246)),
-    'on': (30, (105, 221, 179), (188, 253, 227)),
-    'off': (18, None, (140, 160, 154)),
-    'ghost': (16, None, (190, 210, 203)),
-    'gold': (16, None, (246, 208, 145)),
+    'primary': (26, (105, 221, 179), (8, 30, 24)),
+    'soft': (34, None, (243, 251, 247)),
+    'on': (30, (105, 221, 179), (198, 255, 232)),
+    'off': (24, None, (206, 218, 212)),
+    'ghost': (20, None, (224, 234, 228)),
+    'gold': (20, None, (250, 214, 156)),
 }
 
 
@@ -218,7 +219,18 @@ class MainPanel:
         self.canvas.bind('<ButtonRelease-1>', self._release)
         for variable in (self.time_value, self.count_value, self.remaining_value):
             variable.trace_add('write', lambda *args: self._schedule())
+        self.frame = None
+        self._surface = None
+        self.collapsed = False
+        self.armed = False
+        self._anchor = None
+        self._hover_since = None
+        self._leave_since = None
+        self._watch_job = None
+        self._moved = False
         self._paint()
+        self.root.after(140, self._init_layered)
+        self.root.after(320, self._watch)
 
     # -- geometry ----------------------------------------------------------------------
     @property
@@ -265,6 +277,8 @@ class MainPanel:
             pass
 
     def _paint(self):
+        if self.collapsed:
+            return
         fonts = self.fonts()
         draw_probe = ImageDraw.Draw(Image.new('RGBA', (8, 8)))
         pad, grip_gap = self.px(12), self.px(14)
@@ -311,10 +325,11 @@ class MainPanel:
         height = int(pad + pill_h + row_gap + self.px(1) + row_gap + row_h + pad)
 
         k = self.SUPERSAMPLE
-        base = glass.vignette(glass.backdrop((width, height), darken=.40, blur=1.6,
-                                             centering=(.24, .24)), .22)
-        glass.glass(base, (0, 0, width, height), self.px(14), blur=self.px(8), border=96, shadow=0,
-                    tint=(255, 255, 255, 30))
+        # A per-pixel-alpha sheet: the desktop stays visible through the panel, so the
+        # glass is really glass instead of a photo pretending to be one.
+        base = Image.new('RGBA', (width, height), (0, 0, 0, 0))
+        glass.sheet(base, (0, 0, width, height), self.px(14), tint=(14, 12, 8, 176),
+                    border=132, highlight=100, shadow=18)
         draw = ImageDraw.Draw(base)
 
         # grip dots on the left, the only drag handle that also reads as part of the glass
@@ -335,15 +350,15 @@ class MainPanel:
         if self.credit:
             draw = ImageDraw.Draw(base)
             draw.text((left + body_width - self.px(2), pad + pill_h / 2), self.credit, font=credit_font,
-                      fill=(210, 226, 220, 190), anchor='rm')
+                      fill=(222, 236, 230, 214), anchor='rm')
 
         line_y = pad + pill_h + row_gap
-        draw.line((left, line_y, left + body_width, line_y), fill=(255, 255, 255, 46), width=max(1, int(self.unit)))
+        draw.line((left, line_y, left + body_width, line_y), fill=(255, 255, 255, 64), width=max(1, int(self.unit)))
 
         stats_top = line_y + row_gap
         x = left
         for index, ((title, value), width_) in enumerate(zip(stats, stat_widths)):
-            draw.text((x, stats_top + row_h / 2), title, font=fonts['tiny'], fill=(150, 172, 165, 235), anchor='lm')
+            draw.text((x, stats_top + row_h / 2), title, font=fonts['tiny'], fill=(206, 220, 214, 244), anchor='lm')
             x += int(draw_probe.textlength(title, font=fonts['tiny'])) + self.px(6)
             draw.text((x, stats_top + row_h / 2), value, font=fonts['number'], fill=(240, 250, 246, 255), anchor='lm')
             x += stat_widths[index] - (int(draw_probe.textlength(title, font=fonts['tiny'])) + self.px(6))
@@ -359,26 +374,186 @@ class MainPanel:
         self.rects['quit'] = (quit_box, self.callbacks.get('quit'), True)
 
         final = base.resize((max(1, width // k), max(1, height // k)), Image.Resampling.LANCZOS)
-        self._layout = (width / k, height / k)
-        self.photo = ImageTk.PhotoImage(final, master=self.root)
-        self.canvas.configure(width=final.width, height=final.height)
-        self.canvas.delete('all')
-        self.canvas.create_image(0, 0, image=self.photo, anchor='nw')
+        self._layout = (final.width, final.height)
+        self._show(final)
 
     def _draw_pill(self, base, box, item):
         hover = item['key'] == self.hover and item['enabled']
         tint, accent, colour = GLASS_KINDS.get(item['kind'], GLASS_KINDS['soft'])
         if not item['enabled']:
-            tint, accent, colour = 8, None, (110, 130, 124)
+            tint, accent, colour = 16, None, (158, 176, 170)
+            wash = 22
         elif hover:
-            tint = min(60, tint + 18)
+            tint, wash = tint + 20, 64
+        else:
+            wash = 46
         x0, y0, x1, y1 = box
         radius = self.px((y1 - y0) / (2 * self.unit))
-        glass.pill(base, box, radius, tint=(255, 255, 255, tint),
-                   border=110 if item['enabled'] else 70, blur=self.px(6), accent=accent)
+        # Pills sit *on* the bar, so they are composited over it instead of replacing it:
+        # a lift of white glass that keeps the sheet underneath visible.
+        plate = Image.new('RGBA', base.size, (0, 0, 0, 0))
+        glass.sheet(plate, box, int(radius), tint=(255, 255, 255, wash),
+                    border=132 if item['enabled'] else 66, highlight=96)
+        if accent:
+            ImageDraw.Draw(plate).rounded_rectangle((x0, y0, x1, y1), radius=int(radius),
+                                                    fill=accent + (64,))
+        base.alpha_composite(plate)
         draw = ImageDraw.Draw(base)
+        # A faint drop shadow keeps the labels readable over any wallpaper.
+        draw.text(((x0 + x1) / 2 + self.px(.7), (y0 + y1) / 2 + self.px(.7)), item['text'], font=item['font'],
+                  fill=(0, 0, 0, 110), anchor='mm')
         draw.text(((x0 + x1) / 2, (y0 + y1) / 2), item['text'], font=item['font'], fill=colour + (255,),
                   anchor='mm')
+
+    # -- window surface ----------------------------------------------------------------
+    def _init_layered(self):
+        """Switch the window to per-pixel alpha so the glass can be see-through."""
+        if self._surface is not None or not self.root.winfo_exists():
+            return
+        try:
+            self._surface = layer.LayeredSurface.attach(self.root)
+        except Exception:
+            self._surface = None
+            diag.log('layered toolbar unavailable: ' + traceback.format_exc())
+            return
+        if self.frame is not None:
+            self._show(self.frame)
+        else:
+            self._paint()
+
+    def _show(self, image, xy=None):
+        """Blit one frame: layered pixels when available, otherwise the opaque photo."""
+        if image is None:
+            return
+        self.frame = image
+        self.canvas.configure(width=image.width, height=image.height)
+        if self._surface is not None:
+            x, y = xy if xy is not None else (self.root.winfo_rootx(), self.root.winfo_rooty())
+            try:
+                self._surface.present(image, x, y)
+                return
+            except Exception:
+                diag.log('layered present failed: ' + traceback.format_exc())
+                self._surface = None
+        flat = glass.vignette(glass.backdrop(image.size, darken=.40, blur=1.6, centering=(.24, .24)), .22)
+        flat.alpha_composite(image)
+        self.photo = ImageTk.PhotoImage(flat.convert('RGB'), master=self.root)
+        self.canvas.delete('all')
+        self.canvas.create_image(0, 0, image=self.photo, anchor='nw')
+
+    # -- fold away while playing -------------------------------------------------------
+    TAB = (128, 20)          # width and height of the folded tab, in CSS pixels
+
+    def _tab(self):
+        """The folded state: a small glass nub with the grip dots and a label."""
+        k, grip = self.SUPERSAMPLE, self.fonts()['tiny']
+        width, height = self.px(self.TAB[0]), self.px(self.TAB[1])
+        base = Image.new('RGBA', (width, height), (0, 0, 0, 0))
+        glass.sheet(base, (0, 0, width, height), self.px(10), tint=(22, 17, 11, 132),
+                    border=126, highlight=92, shadow=10)
+        draw = ImageDraw.Draw(base)
+        for index in range(3):
+            cx = self.px(15) + index * self.px(7)
+            draw.ellipse((cx - self.px(1.7), height / 2 - self.px(1.7), cx + self.px(1.7), height / 2 + self.px(1.7)),
+                         fill=(240, 248, 244, 216))
+        draw.text((self.px(42), height / 2), '工具栏', font=grip, fill=(240, 248, 244, 236), anchor='lm')
+        return base.resize((max(1, width // k), max(1, height // k)), Image.Resampling.LANCZOS)
+
+    def set_armed(self, armed):
+        """Arm the auto-fold for an active round, or bring the bar back when it ends.
+
+        Called once per state snapshot, so it must be cheap and must not reset the
+        hover timers unless the state really changed — otherwise the bar never folds.
+        """
+        armed = bool(armed)
+        if armed == self.armed:
+            return
+        diag.log(f'toolbar fold armed={armed}')
+        self.armed = armed
+        self._hover_since = self._leave_since = None
+        if not self.armed and self.collapsed:
+            self.expand()
+
+    def collapse(self):
+        """Fold the bar into a slim tab, keeping its top-left corner where it was."""
+        if self.collapsed or not self.root.winfo_exists():
+            return
+        x, y = self.root.winfo_rootx(), self.root.winfo_rooty()
+        self._anchor = (x, y, self._layout[0], self._layout[1])
+        self.collapsed = True
+        self.hover = None
+        self.canvas.configure(cursor='hand2')
+        image = self._tab()
+        self.root.geometry(f'{image.width}x{image.height}+{x}+{y}')
+        self._show(image, (x, y))
+
+    def expand(self):
+        """Unfold the bar, growing it down from the anchor in a few quick frames."""
+        if not self.collapsed:
+            return
+        x, y = self._anchor[0], self._anchor[1]
+        self.collapsed = False
+        self.canvas.configure(cursor='fleur')
+        self._paint()
+        full = self.frame
+        if full is None:
+            return
+        steps = 5
+        for index in range(steps):
+            height = max(1, int(full.height * (index + 1) / steps))
+            self.root.geometry(f'{full.width}x{height}+{x}+{y}')
+            self._show(full.crop((0, 0, full.width, height)), (x, y))
+            self.root.update_idletasks()
+            time.sleep(.018)
+        self.root.geometry(f'{full.width}x{full.height}+{x}+{y}')
+        self._show(full, (x, y))
+
+    def _watch(self):
+        self._watch_job = None
+        try:
+            self._tick()
+        except Exception:
+            diag.log('toolbar watch failed: ' + traceback.format_exc())
+        try:
+            self._watch_job = self.root.after(90, self._watch)
+        except tk.TclError:
+            pass
+
+    def _busy(self):
+        """Never fold while a dialog is open or the pointer is holding something."""
+        if self.root.grab_current() is not None:
+            return True
+        for child in self.root.winfo_children():
+            if isinstance(child, tk.Toplevel) and child.winfo_viewable():
+                return True
+        button = win32con.VK_RBUTTON if win32api.GetSystemMetrics(23) else win32con.VK_LBUTTON
+        return bool(win32api.GetAsyncKeyState(button) & 0x8000)
+
+    def _tick(self):
+        if not self.armed or not self.root.winfo_viewable() or self._busy():
+            self._hover_since = self._leave_since = None
+            return
+        px, py = self.root.winfo_pointerxy()
+        left, top = self.root.winfo_rootx(), self.root.winfo_rooty()
+        right, bottom = left + self.root.winfo_width(), top + self.root.winfo_height()
+        reach = self.px(56)
+        near = left - reach <= px <= right + reach and top - reach <= py <= bottom + reach * 1.6
+        now = time.monotonic()
+        if near:
+            self._leave_since = None
+            if self.collapsed:
+                if self._hover_since is None:
+                    self._hover_since = now
+                elif now - self._hover_since >= .12:
+                    self.expand()
+            return
+        self._hover_since = None
+        if self.collapsed:
+            return
+        if self._leave_since is None:
+            self._leave_since = now
+        elif now - self._leave_since >= 1.1:
+            self.collapse()
 
     # -- pointer -----------------------------------------------------------------------
     def _hit(self, x, y):
@@ -404,6 +579,11 @@ class MainPanel:
         self._set_hover(key if enabled else None)
 
     def _press(self, event):
+        self._moved = False
+        if self.collapsed:
+            self.pressed = '__tab__'
+            self.drag_offset = (event.x_root - self.root.winfo_x(), event.y_root - self.root.winfo_y())
+            return
         x, y = self._point(event)
         self.pressed = self._hit(x, y)
         if self.pressed is None:
@@ -411,6 +591,7 @@ class MainPanel:
 
     def _drag_move(self, event):
         if self.drag_offset is not None:
+            self._moved = True
             ox, oy = self.drag_offset
             self.root.geometry(f'+{event.x_root - ox}+{event.y_root - oy}')
 
@@ -421,6 +602,15 @@ class MainPanel:
         return self.callbacks.get(command) or self.callbacks.get(command + 's')
 
     def _release(self, event):
+        if self.pressed == '__tab__':
+            if not self._moved:
+                self.expand()
+            else:
+                self._anchor = (self.root.winfo_rootx(), self.root.winfo_rooty(),
+                                self._anchor[2], self._anchor[3])
+            self.pressed = None
+            self.drag_offset = None
+            return
         key = self._hit(*self._point(event))
         if self.pressed is not None and key == self.pressed:
             box, command, enabled = self.rects[self.pressed]

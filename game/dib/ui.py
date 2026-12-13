@@ -511,6 +511,11 @@ class DesktopBilliardsApp:
         self.count_value.set(str(total) if finished else f'{pocketed}/{total}')
         self.remaining_value.set(str(total - pocketed))
         try:
+            # The bar folds itself away once the break is taken and comes back on hover.
+            self.panel.set_armed(table.shots > 0)
+        except Exception:
+            _write_log('panel.log', traceback.format_exc())
+        try:
             self.update_result_dialog(overlay, table, rank_failed=rank_failed)
         except Exception:
             _write_log('result.log', traceback.format_exc())
@@ -571,7 +576,7 @@ class DesktopBilliardsApp:
 
     def update_toolbar(self):
         """Keep the original toolbar area discoverable without hiding game windows."""
-        if self.felt_enabled:
+        if self.felt_enabled or getattr(getattr(self, 'panel', None), 'collapsed', False):
             self.show_toolbar()
             return
         if not self.stealth_announced:

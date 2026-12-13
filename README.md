@@ -11,7 +11,7 @@ Windows 10 / 11 x64 · 单文件 EXE · MIT
 
 作者 / Maintainer：[@mingjiang-ailab](https://github.com/mingjiang-ailab)
 
-> 本项目修改自 [liuxiaogang-com/desktop-icon-billiards](https://github.com/liuxiaogang-com/desktop-icon-billiards)（MIT，原作者 LXG）。本仓库在其 v0.2.4 基础上增加了全套击球音效、新的程序图标、可替换的赞赏海报，把球体比例缩小到 70%，并升级为两队对抗，当前版本 0.4.7（技能命名 Icon Pool v1.0）。
+> 本项目修改自 [liuxiaogang-com/desktop-icon-billiards](https://github.com/liuxiaogang-com/desktop-icon-billiards)（MIT，原作者 LXG）。本仓库在其 v0.2.4 基础上增加了全套击球音效、新的程序图标、可替换的赞赏海报，把球体比例缩小到 70%，并升级为两队对抗，当前版本 0.4.8（技能命名 Icon Pool v1.0）。
 
 ## 这一版加了什么
 
@@ -72,4 +72,5 @@ game/                     完整源码（含 spec、build.ps1、tests）
 ## 许可
 
 MIT，见 [LICENSE](LICENSE)。版权归 @mingjiang-ailab；上游 LXG 的 MIT 声明一并保留。
+
 
