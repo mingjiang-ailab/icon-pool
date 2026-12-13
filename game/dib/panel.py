@@ -311,10 +311,10 @@ class MainPanel:
         height = int(pad + pill_h + row_gap + self.px(1) + row_gap + row_h + pad)
 
         k = self.SUPERSAMPLE
-        base = glass.vignette(glass.backdrop((width, height), darken=.34, blur=1.6,
-                                             centering=(.5, .12)), .18)
+        base = glass.vignette(glass.backdrop((width, height), darken=.40, blur=1.6,
+                                             centering=(.24, .24)), .22)
         glass.glass(base, (0, 0, width, height), self.px(14), blur=self.px(8), border=96, shadow=0,
-                    tint=(255, 255, 255, 20))
+                    tint=(255, 255, 255, 30))
         draw = ImageDraw.Draw(base)
 
         # grip dots on the left, the only drag handle that also reads as part of the glass
@@ -562,7 +562,7 @@ class ResultDialog:
                     (bottom - upper - extra_h - 32) / self.PREVIEW[1])
         self.stage_size = (max(1, int(self.PREVIEW[0] * scale)), max(1, int(self.PREVIEW[1] * scale)))
         self.stage.configure(width=self.stage_size[0], height=self.stage_size[1])
-        self.stage_bg = glass.backdrop(self.stage_size, darken=.46, blur=1.4, centering=(.5, .40))
+        self.stage_bg = glass.backdrop(self.stage_size, darken=.38, blur=1.4, centering=(.5, .34))
         self._layout_share()
         self._rescale_card()
         top.update_idletasks()
@@ -610,16 +610,17 @@ class ResultDialog:
     def _paint_backdrop(self, width, height):
         """The window behind the card: the same arena photo under a glass panel."""
         size = (max(1, int(width)), max(1, int(height)))
-        image = glass.vignette(glass.backdrop(size, darken=.42, blur=2.0, centering=(.5, .40)), .22)
+        image = glass.vignette(glass.backdrop(size, darken=.38, blur=2.0, centering=(.5, .34)), .26)
         glass.glass(image, (0, 0, size[0], size[1]), 0, blur=6, border=94, shadow=0, tint=(255, 255, 255, 18))
         self.backdrop_photo = ImageTk.PhotoImage(image.convert('RGB'), master=self.top)
         self.backdrop.configure(image=self.backdrop_photo)
 
     # -- live effects --------------------------------------------------------------------
     def _on_motion(self, event):
-        width, height = self.stage_size
+        # The card is deliberately fixed: tracking the pointer made the poster shudder on
+        # every pixel of movement, so the spotlight moves and the card does not.
         self.pointer = (event.x, event.y)
-        self.motion = ((event.x / max(1, width)) * 2 - 1, (event.y / max(1, height)) * 2 - 1)
+        self.motion = (0.0, 0.0)
         self.trail.append([event.x, event.y, 1.0])
         del self.trail[:-18]
         self.last_input = time.time()

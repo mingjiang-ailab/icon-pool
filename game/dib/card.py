@@ -132,13 +132,13 @@ def render_card(view, *, when=None, credit='', site=''):
     ranked = rank.get('phase') == 'ok'
     tier, tier_colour = tier_for(rank['percentile']) if ranked else (None, ACCENT)
 
-    canvas = glass.vignette(glass.backdrop((width, height), darken=.34), .30)
+    canvas = glass.vignette(glass.backdrop((width, height), darken=.36, centering=(.5, .34)), .34)
     canvas.alpha_composite(_glow((width, height), (width // 2, 420 * s), 520 * s, tier_colour, .26))
     # One blur for the whole backdrop: every panel samples this instead of blurring its
     # own crop, which keeps drawing the poster well under a second.
     small = canvas.resize((max(2, canvas.width // 3), max(2, canvas.height // 3)),
                           Image.Resampling.BILINEAR)
-    frosted = small.filter(ImageFilter.GaussianBlur(5.4 * s)).resize(canvas.size,
+    frosted = small.filter(ImageFilter.GaussianBlur(3.4 * s)).resize(canvas.size,
                                                                    Image.Resampling.BILINEAR)
 
     margin = 56 * s

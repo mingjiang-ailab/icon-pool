@@ -12,7 +12,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
-ASSET = Path(__file__).resolve().parent.parent / 'assets' / 'arena.jpg'
+ASSET = Path(__file__).resolve().parent.parent / 'assets' / 'backdrop.jpg'
 
 WHITE = (255, 255, 255)
 
@@ -39,7 +39,7 @@ def backdrop(size, *, darken=0.52, blur=1.2, centering=(0.5, 0.46)):
     photo = ImageOps.fit(photo, size, Image.Resampling.LANCZOS, centering=centering)
     if blur:
         photo = photo.filter(ImageFilter.GaussianBlur(blur))
-    shade = Image.new('RGB', size, (6, 20, 18))
+    shade = Image.new('RGB', size, (14, 10, 6))
     out = Image.blend(photo, shade, darken).convert('RGBA')
     _BACKDROPS[key] = out
     return out.copy()
@@ -87,7 +87,7 @@ def _shadow(canvas, box, radius, pad):
     canvas.alpha_composite(shade, (max(0, x0 - pad), max(0, y0 - pad)))
 
 
-def glass(canvas, box, radius=28, *, tint=(255, 255, 255, 30), blur=18, border=86,
+def glass(canvas, box, radius=28, *, tint=(255, 255, 255, 44), blur=18, border=86,
           shadow=44, highlight=54, fill=None, source=None):
     """Paste a frosted panel into ``canvas`` at ``box``.
 
@@ -109,7 +109,7 @@ def glass(canvas, box, radius=28, *, tint=(255, 255, 255, 30), blur=18, border=8
     else:
         inside = canvas.crop((x0, y0, x1, y1)).filter(ImageFilter.GaussianBlur(blur)).convert('RGBA')
     # lift the frosted area a little so it reads as milkier than the photo behind it
-    inside = Image.blend(inside, Image.new('RGBA', size, (255, 255, 255, 255)), .10)
+    inside = Image.blend(inside, Image.new('RGBA', size, (255, 255, 255, 255)), .16)
     if fill is not None:
         inside = Image.blend(inside, Image.new('RGBA', size, fill), 0.55)
     inside = Image.alpha_composite(inside, Image.new('RGBA', size, tint))
