@@ -42,6 +42,9 @@ RANK_CONSENT = (
 )
 RANK_INTRO = '现在可以和全球玩家比谁清台更快了。\n\n' + RANK_CONSENT
 
+# How long a requested restart may hold back the result card while it waits for a new round.
+RESTART_GRACE = 6.0
+
 
 _last_log = {}
 
@@ -103,6 +106,7 @@ class DesktopBilliardsApp:
         self.result_attempts = 0
         self.result_retry_at = 0.
         self.restart_after_serial = None
+        self.restart_after_at = 0.
         self.round_snapshot = None
         self.result_observation = None
         self.update_results = queue.SimpleQueue()
@@ -516,6 +520,15 @@ class DesktopBilliardsApp:
         except Exception:
             _write_log('panel.log', traceback.format_exc())
         try:
+            # The end screen carries the round's valid ranking, not just two buttons.
+            view = self.rank.view(table) if finished else {}
+            note = self.rank_note(view) if finished else ''
+        except Exception:
+            note = ''
+        if getattr(overlay, 'rank_note', '') != note:
+            overlay.rank_note = note
+            overlay.round_actions_key = None  # repaint the end screen with the new line
+        try:
             self.update_result_dialog(overlay, table, rank_failed=rank_failed)
         except Exception:
             _write_log('result.log', traceback.format_exc())
@@ -524,6 +537,7 @@ class DesktopBilliardsApp:
         if self.runner and self.runner.shown.is_set():
             if self.round_snapshot is not None:
                 self.restart_after_serial = self.round_snapshot.round_serial
+                self.restart_after_at = time.monotonic()
             self.runner.overlay.request_restart()
 
     def toggle_guide(self):
@@ -629,6 +643,12 @@ class DesktopBilliardsApp:
         """Acknowledge a round only after its result window renders successfully."""
         serial = table.round_serial
         finished = table.state == 'finished'
+        # A restart that never produced a new round must not hide this round's card forever.
+        stuck = (self.restart_after_serial is not None
+                 and time.monotonic() - self.restart_after_at > RESTART_GRACE)
+        if stuck:
+            diag.log(f'restart never happened: serial={serial} restart_after={self.restart_after_serial}')
+            self.restart_after_serial = None
         restarting = self.restart_after_serial is not None and serial <= self.restart_after_serial
         if self.restart_after_serial is not None and serial > self.restart_after_serial:
             self.restart_after_serial = None
@@ -686,6 +706,21 @@ class DesktopBilliardsApp:
                 self.result_serial = serial
                 diag.log(f'result created and rendered: serial={serial}')
             self.result_attempts = 0
+
+    @staticmethod
+    def rank_note(rank_view):
+        """One short line for the end screen: the effective ranking, or why there is none."""
+        phase = rank_view.get('phase')
+        if phase == 'ok':
+            note = f'本局全球第 {rank_view["rank"]:,} 名 · 超过 {rank_view["percentile"]}% 的玩家'
+            return note + (' · 新的个人最佳' if rank_view.get('new_best') else '')
+        if phase == 'pending':
+            return '正在核对成绩与全球排名…'
+        if phase == 'off':
+            return '未开启全球排名，本局仅在本机计时'
+        if phase == 'unavailable':
+            return ''
+        return rank_view.get('message', '')
 
     @staticmethod
     def open_credit():

@@ -115,13 +115,43 @@ def round_actions_layout(table):
     )
 
 
-def round_actions_art(table, hovered=None, pressed=None):
+def round_actions_art(table, hovered=None, pressed=None, note=''):
+    """The two end-of-round buttons, with the round's valid ranking printed under them.
+
+    ``note`` is the effective global ranking of the round (or why it was not ranked):
+    it is drawn between the buttons and the bottom rail, so the desktop end screen
+    answers "how did I do" even before the share card opens.
+    """
     size, rows = round_actions_layout(table)
-    ox, oy = rows[0][2][:2]
-    frame = Image.new('RGBA', (rows[-1][2][2] - ox, rows[-1][2][3] - oy))
-    draw = ImageDraw.Draw(frame)
     font = _credit_font(size)
-    for action, text, (left, top, right, bottom) in rows:
+    left, top, right, bottom = table.bounds
+    note_font = None
+    note_box = None
+    if note:
+        measure = ImageDraw.Draw(Image.new('RGBA', (1, 1)))
+        span = rows[-1][2][2] - rows[0][2][0]
+        for candidate in range(size, 9, -1):
+            font_try = _credit_font(candidate)
+            box = measure.textbbox((0, 0), note, font=font_try, anchor='mm', stroke_width=1)
+            if box[2] - box[0] <= span:
+                note_font = font_try
+                break
+        if note_font is not None:
+            box = measure.textbbox((0, 0), note, font=note_font, anchor='mm', stroke_width=1)
+            width, height = box[2] - box[0], box[3] - box[1]
+            cx = round((rows[0][2][0] + rows[-1][2][2]) / 2)
+            ny = rows[0][2][3] + size + max(4, size // 2)
+            if ny + height / 2 < bottom - size:
+                note_box = (cx - width / 2 - 6, ny - height / 2 - 4,
+                            cx + width / 2 + 6, ny + height / 2 + 4)
+    x0 = min([row[2][0] for row in rows] + ([round(note_box[0])] if note_box else []))
+    y0 = min([row[2][1] for row in rows] + ([round(note_box[1])] if note_box else []))
+    x1 = max([row[2][2] for row in rows] + ([round(note_box[2])] if note_box else []))
+    y1 = max([row[2][3] for row in rows] + ([round(note_box[3])] if note_box else []))
+    ox, oy = x0, y0
+    frame = Image.new('RGBA', (x1 - x0, y1 - y0))
+    draw = ImageDraw.Draw(frame)
+    for action, text, (box_left, box_top, box_right, box_bottom) in rows:
         if action == 'again':
             fill = (105, 221, 179) if hovered != action else (134, 239, 199)
             color = (12, 39, 31)
@@ -130,10 +160,14 @@ def round_actions_art(table, hovered=None, pressed=None):
             color = (231, 248, 240)
         if pressed == action:
             fill = tuple(round(channel * .85) for channel in fill)
-        draw.rounded_rectangle((left - ox, top - oy, right - ox - 1, bottom - oy - 1),
+        draw.rounded_rectangle((box_left - ox, box_top - oy, box_right - ox - 1, box_bottom - oy - 1),
                                radius=size // 2, fill=(*fill, 248), outline=(107, 165, 143, 230))
-        draw.text(((left + right) / 2 - ox, (top + bottom) / 2 - oy), text,
+        draw.text(((box_left + box_right) / 2 - ox, (box_top + box_bottom) / 2 - oy), text,
                   font=font, anchor='mm', fill=color)
+    if note_box is not None:
+        draw.text(((note_box[0] + note_box[2]) / 2 - ox, (note_box[1] + note_box[3]) / 2 - oy), note,
+                  font=note_font, anchor='mm', fill=(246, 251, 248, 235),
+                  stroke_width=2, stroke_fill=(6, 26, 22, 150))
     return frame, ox, oy
 
 

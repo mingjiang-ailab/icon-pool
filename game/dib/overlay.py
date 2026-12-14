@@ -352,6 +352,8 @@ class BilliardsOverlay:
         self.round_action_hover = None
         self.round_action_pressed = None
         self.round_action_was_down = True
+        # The round's valid global ranking, drawn under the end-of-round buttons.
+        self.rank_note = ''
         self.luma_map = None
         # Set from the UI thread, applied by the animation thread inside draw().
         self.want_hidden = False
@@ -838,8 +840,11 @@ class BilliardsOverlay:
         else:
             if self.restart_requested.is_set():
                 self.restart_requested.clear()
-                if not self.reload_roster():
-                    self.table.reset()
+                # A restart is always a fresh rack and a new round: reloading the roster used to
+                # skip reset(), which left the old (finished) rack, the old round serial and a
+                # stuck "restarting" flag behind — the result card then never opened again.
+                self.reload_roster()
+                self.table.reset()
                 self.pointer = TablePointer()
                 self.drawn = [None] * len(self.items)
             self.update_pointer(now, screen)
@@ -1194,11 +1199,12 @@ class BilliardsOverlay:
                 self.round_actions_key = None
             return
         pressed = self.round_action_pressed[1] if self.round_action_pressed else None
-        key = (self.table.round_serial, self.round_action_hover, pressed)
+        note = getattr(self, 'rank_note', '')
+        key = (self.table.round_serial, self.round_action_hover, pressed, note)
         if key == self.round_actions_key:
             return
         hwnd = self.table_windows.get('round_actions') or self.table_window('round_actions')
-        self.present(hwnd, *round_actions_art(self.table, self.round_action_hover, pressed))
+        self.present(hwnd, *round_actions_art(self.table, self.round_action_hover, pressed, note))
         self.position_layer(hwnd, win32con.HWND_TOP, win32con.SWP_SHOWWINDOW)
         self.round_actions_key = key
 
