@@ -5,6 +5,9 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: windows-latest
@@ -27,6 +30,15 @@ jobs:
 
       - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: game/dist/DesktopIconBilliards-*-win-x64.exe
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $exe = Get-ChildItem game/dist/DesktopIconBilliards-*-win-x64.exe | Select-Object -First 1
+          if (-not $exe) { throw "exe not found" }
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $env:TAG --title "$env:TAG" --notes "自动构建：$env:TAG" --verify-tag
+          }
+          gh release upload $env:TAG $exe.FullName --clobber
